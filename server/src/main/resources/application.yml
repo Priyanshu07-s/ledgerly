@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: ledgerly
+  datasource:
+    url: ${LEDGERLY_DB_URL:jdbc:postgresql://localhost:5432/ledgerly}
+    username: ${LEDGERLY_APP_DB_USER:ledgerly_app}
+    password: ${LEDGERLY_APP_DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    clean-disabled: true
+    url: ${LEDGERLY_DB_URL:jdbc:postgresql://localhost:5432/ledgerly}
+    user: ${LEDGERLY_DB_USER:}
+    password: ${LEDGERLY_DB_PASSWORD:}

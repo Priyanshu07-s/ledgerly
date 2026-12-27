@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: ${LEDGERLY_TEST_DB_URL}
+    username: ledgerly_app
+    password: ${LEDGERLY_TEST_APP_DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    clean-disabled: false
+    url: ${LEDGERLY_TEST_DB_URL}
+    user: ${LEDGERLY_TEST_DB_USER}
+    password: ${LEDGERLY_TEST_DB_PASSWORD}

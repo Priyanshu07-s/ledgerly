@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+MAVEN_PROJECTBASEDIR="${MAVEN_BASEDIR:-$SCRIPT_DIR}"
+WRAPPER_PROPS="$MAVEN_PROJECTBASEDIR/.mvn/wrapper/maven-wrapper.properties"
+
+if [ ! -f "$WRAPPER_PROPS" ]; then
+    echo "Error: $WRAPPER_PROPS not found." >&2
+    exit 1
+fi
+
+DISTRIBUTION_URL="$(sed -n 's/^distributionUrl=//p' "$WRAPPER_PROPS" | head -n 1 | tr -d '\r')"
+if [ -z "$DISTRIBUTION_URL" ]; then
+    echo "Error: distributionUrl not found in $WRAPPER_PROPS." >&2
+    exit 1
+fi
+
+DIST_ZIP_NAME="${DISTRIBUTION_URL##*/}"
+DIST_DIR_NAME="${DIST_ZIP_NAME%-bin.zip}"
+MVN_EXTRACT_DIR="${HOME}/.m2/wrapper/dists/${DIST_DIR_NAME}"
+MVN_EXEC="${MVN_EXTRACT_DIR}/${DIST_DIR_NAME}/bin/mvn"
+
+if [ ! -x "$MVN_EXEC" ]; then
+    mkdir -p "$MVN_EXTRACT_DIR"
+    TMP_ZIP="$MVN_EXTRACT_DIR/$DIST_ZIP_NAME"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$DISTRIBUTION_URL" -o "$TMP_ZIP"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$TMP_ZIP" "$DISTRIBUTION_URL"
+    else
+        echo "Error: curl or wget is required to download Maven." >&2
+        exit 1
+    fi
+    unzip -q -o "$TMP_ZIP" -d "$MVN_EXTRACT_DIR"
+    rm -f "$TMP_ZIP"
+fi
+
+exec "$MVN_EXEC" "$@"
