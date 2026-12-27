@@ -10,9 +10,9 @@
 
 # 
 
-# DONE: Step 1 — Maven project in server/, Flyway V1 schema and immutability triggers, SchemaAndImmutabilityTest passing (5/5).
+# DONE: Step 1 (Maven project, Flyway V1 schema, immutability triggers, 5/5 tests) and Step 2 (ledger & audit services, idempotency, outbox, reversals, 10/10 tests; 15/15 total passing).
 
-# NEXT: Step 2 — ledger and audit services (accounts, transfers, reversals, balance queries, idempotency, outbox) with tests.
+# NEXT: Step 3 — REST endpoints and concurrency/stress tests.
 
 # OUT OF SCOPE (do not build, do not suggest): real payments, multi-currency, KYC, statements, microservices, Kafka, Redis, GraphQL, anything under "Stretch" in the PRD unless I say so.
 
