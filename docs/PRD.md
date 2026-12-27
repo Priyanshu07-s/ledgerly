@@ -92,7 +92,7 @@
 
 # | L6 | Concurrency safety: accounts are locked in a consistent order (ascending id) with `SELECT ... FOR UPDATE` to avoid deadlocks; insufficient-funds check happens inside the transaction |
 
-# | L7 | Balances are derived from entries; a cached balance row exists for speed and is verified by reconciliation |
+# | L7 | Balances are derived from entries (`balance = credits minus debits` for every account type: `ASSET`, `LIABILITY`, `CUSTOMER_WALLET`, so all balances sum to zero); a cached balance row exists for speed and is verified by reconciliation |
 
 # | L8 | Reconciliation job (scheduled and on demand) recomputes balances from entries, compares with cached balances, and reports mismatches |
 

@@ -479,8 +479,9 @@ public class LedgerService {
 
         for (Long id : systemIds) {
             AccountRow row = findAccountById(id);
-            BigInteger derived = deriveSystemBalance(id);
-            loaded.put(id, new LoadedAccount(row, derived, null));
+            // System accounts with allow_negative never sum journal history during transfer/reversal.
+            BigInteger balance = row.allowNegative() ? BigInteger.ZERO : deriveSystemBalance(id);
+            loaded.put(id, new LoadedAccount(row, balance, null));
         }
 
         return loaded;
@@ -529,12 +530,14 @@ public class LedgerService {
     }
 
     private long computeUpdatedBalance(LoadedAccount account, BigInteger signedDelta) {
+        if (account.row().system() && account.row().allowNegative()) {
+            return 0L;
+        }
         BigInteger next = account.balanceMinor().add(signedDelta);
         long nextLong = toExactLong(next, account.row().id());
         if (!account.row().allowNegative() && nextLong < 0) {
             throw new InsufficientFundsException(
                 "Insufficient funds on account " + account.row().id()
-                    + " (balance=" + account.balanceMinor() + ", delta=" + signedDelta + ")"
             );
         }
         return nextLong;

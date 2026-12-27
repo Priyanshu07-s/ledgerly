@@ -192,6 +192,64 @@ class SchemaAndImmutabilityTest {
         }
     }
 
+    @Test
+    void databaseConstraintTriggerRejectsMismatchedDebitAndCreditTotals() throws Exception {
+        try (Connection conn = dataSource.getConnection()) {
+            conn.setAutoCommit(false);
+            long destAccountId;
+            try (PreparedStatement ps = conn.prepareStatement(
+                """
+                INSERT INTO accounts (account_type, currency, owner_client_id, status, is_system, allow_negative)
+                VALUES ('CUSTOMER_WALLET', 'USD', 'test-client', 'ACTIVE', FALSE, FALSE)
+                RETURNING id
+                """
+            )) {
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    destAccountId = rs.getLong(1);
+                }
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO account_balances (account_id, balance_minor, version) VALUES (?, 0, 0)"
+            )) {
+                ps.setLong(1, destAccountId);
+                ps.executeUpdate();
+            }
+
+            long txId;
+            try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO transactions (status, memo, created_by) VALUES ('POSTED', 'mismatched', 'test') RETURNING id"
+            )) {
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    txId = rs.getLong(1);
+                }
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO journal_entries (transaction_id, account_id, direction, amount_minor) VALUES (?, ?, 'DEBIT', 500)"
+            )) {
+                ps.setLong(1, txId);
+                ps.setLong(2, LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID);
+                ps.executeUpdate();
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO journal_entries (transaction_id, account_id, direction, amount_minor) VALUES (?, ?, 'CREDIT', 400)"
+            )) {
+                ps.setLong(1, txId);
+                ps.setLong(2, destAccountId);
+                ps.executeUpdate();
+            }
+
+            assertThatThrownBy(conn::commit)
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("unbalanced");
+            conn.rollback();
+        }
+    }
+
     private SeededProtectedRows insertSampleProtectedRows() throws SQLException {
         try (Connection conn = dataSource.getConnection()) {
             conn.setAutoCommit(false);
@@ -244,6 +302,16 @@ class SchemaAndImmutabilityTest {
                 )) {
                     ps.setLong(1, txId);
                     ps.setLong(2, destAccountId);
+                    ps.executeUpdate();
+                }
+
+                try (PreparedStatement ps = conn.prepareStatement(
+                    """
+                    INSERT INTO account_balances (account_id, balance_minor, version)
+                    VALUES (?, 100, 0)
+                    """
+                )) {
+                    ps.setLong(1, destAccountId);
                     ps.executeUpdate();
                 }
 

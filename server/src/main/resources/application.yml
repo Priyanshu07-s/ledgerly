@@ -15,3 +15,8 @@ spring:
     url: ${LEDGERLY_DB_URL:jdbc:postgresql://localhost:5432/ledgerly}
     user: ${LEDGERLY_DB_USER:}
     password: ${LEDGERLY_DB_PASSWORD:}
+server:
+  http2:
+    enabled: true
+  tomcat:
+    accept-count: 2048
