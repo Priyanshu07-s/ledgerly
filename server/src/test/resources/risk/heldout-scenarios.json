@@ -1,0 +1,355 @@
+[
+  {
+    "id": "HOLD-01",
+    "category": "SUSPICIOUS",
+    "expectedHighRisk": true,
+    "description": "Nocturnal 03:12Z $4,000 round drain to brand-new payee vs $30-$90 history",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 3120, "timestamp": "2026-12-20T10:15:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 7450, "timestamp": "2026-12-22T18:20:00Z" },
+      { "counterpartyKey": "merchant-utility", "amountMinor": 8890, "timestamp": "2026-12-25T12:10:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 2980, "timestamp": "2026-12-27T11:30:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "new-mule-h1",
+      "amountMinor": 400000,
+      "timestamp": "2026-12-28T03:12:00Z"
+    }
+  },
+  {
+    "id": "HOLD-02",
+    "category": "SUSPICIOUS",
+    "expectedHighRisk": true,
+    "description": "Daytime 5-transfer velocity burst in 11m ending in $2,500 round transfer to new payee",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 4890, "timestamp": "2026-12-21T16:10:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 3950, "timestamp": "2026-12-24T09:40:00Z" },
+      { "counterpartyKey": "merchant-utility", "amountMinor": 7820, "timestamp": "2026-12-26T14:20:00Z" },
+      { "counterpartyKey": "new-probe-h2a", "amountMinor": 10000, "timestamp": "2026-12-28T15:10:00Z" },
+      { "counterpartyKey": "new-probe-h2b", "amountMinor": 15000, "timestamp": "2026-12-28T15:13:00Z" },
+      { "counterpartyKey": "new-probe-h2c", "amountMinor": 20000, "timestamp": "2026-12-28T15:16:00Z" },
+      { "counterpartyKey": "new-probe-h2d", "amountMinor": 35000, "timestamp": "2026-12-28T15:18:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "new-mule-h2",
+      "amountMinor": 250000,
+      "timestamp": "2026-12-28T15:20:00Z"
+    }
+  },
+  {
+    "id": "HOLD-03",
+    "category": "SUSPICIOUS",
+    "expectedHighRisk": true,
+    "description": "Late-night 01:50Z $3,200 round drain to new payee after rapid probes",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 1650, "timestamp": "2026-12-20T09:30:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 4820, "timestamp": "2026-12-23T17:15:00Z" },
+      { "counterpartyKey": "merchant-utility", "amountMinor": 5190, "timestamp": "2026-12-26T13:45:00Z" },
+      { "counterpartyKey": "new-probe-h3a", "amountMinor": 10000, "timestamp": "2026-12-28T01:44:00Z" },
+      { "counterpartyKey": "new-probe-h3b", "amountMinor": 30000, "timestamp": "2026-12-28T01:47:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "new-mule-h3",
+      "amountMinor": 320000,
+      "timestamp": "2026-12-28T01:50:00Z"
+    }
+  },
+  {
+    "id": "HOLD-04",
+    "category": "SUSPICIOUS",
+    "expectedHighRisk": true,
+    "description": "Daytime burst (4 transfers in 8m) + extreme non-round $2,950.45 spike to new payee",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 2140, "timestamp": "2026-12-21T11:00:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 5320, "timestamp": "2026-12-24T17:00:00Z" },
+      { "counterpartyKey": "merchant-transit", "amountMinor": 2860, "timestamp": "2026-12-26T18:30:00Z" },
+      { "counterpartyKey": "new-probe-h4a", "amountMinor": 5500, "timestamp": "2026-12-28T13:02:00Z" },
+      { "counterpartyKey": "new-probe-h4b", "amountMinor": 9500, "timestamp": "2026-12-28T13:05:00Z" },
+      { "counterpartyKey": "new-probe-h4c", "amountMinor": 14000, "timestamp": "2026-12-28T13:08:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "new-mule-h4",
+      "amountMinor": 295045,
+      "timestamp": "2026-12-28T13:10:00Z"
+    }
+  },
+  {
+    "id": "HOLD-05",
+    "category": "SUSPICIOUS",
+    "expectedHighRisk": true,
+    "description": "04:05Z burst after zero-variance $50 history ending in $1,600 round to new payee",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "friend-recurring", "amountMinor": 5000, "timestamp": "2026-12-20T14:00:00Z" },
+      { "counterpartyKey": "friend-recurring", "amountMinor": 5000, "timestamp": "2026-12-23T14:00:00Z" },
+      { "counterpartyKey": "friend-recurring", "amountMinor": 5000, "timestamp": "2026-12-26T14:00:00Z" },
+      { "counterpartyKey": "new-probe-h5a", "amountMinor": 10000, "timestamp": "2026-12-28T03:57:00Z" },
+      { "counterpartyKey": "new-probe-h5b", "amountMinor": 20000, "timestamp": "2026-12-28T04:01:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "new-mule-h5",
+      "amountMinor": 160000,
+      "timestamp": "2026-12-28T04:05:00Z"
+    }
+  },
+  {
+    "id": "HOLD-06",
+    "category": "SUSPICIOUS",
+    "expectedHighRisk": true,
+    "description": "Daytime 4-transfer velocity burst in 12m + $5,000 round spike to new payee",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 3640, "timestamp": "2026-12-19T09:10:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 7150, "timestamp": "2026-12-22T16:45:00Z" },
+      { "counterpartyKey": "merchant-utility", "amountMinor": 5890, "timestamp": "2026-12-25T13:20:00Z" },
+      { "counterpartyKey": "new-probe-h6a", "amountMinor": 10000, "timestamp": "2026-12-28T10:00:00Z" },
+      { "counterpartyKey": "new-probe-h6b", "amountMinor": 20000, "timestamp": "2026-12-28T10:04:00Z" },
+      { "counterpartyKey": "new-probe-h6c", "amountMinor": 30000, "timestamp": "2026-12-28T10:08:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "new-mule-h6",
+      "amountMinor": 500000,
+      "timestamp": "2026-12-28T10:12:00Z"
+    }
+  },
+  {
+    "id": "HOLD-07",
+    "category": "SUSPICIOUS",
+    "expectedHighRisk": true,
+    "description": "02:48Z nocturnal burst (4 in 14m) + $1,400 round drain to new payee",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 2650, "timestamp": "2026-12-20T12:15:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 5740, "timestamp": "2026-12-23T17:30:00Z" },
+      { "counterpartyKey": "merchant-transit", "amountMinor": 3910, "timestamp": "2026-12-26T15:10:00Z" },
+      { "counterpartyKey": "new-probe-h7a", "amountMinor": 10000, "timestamp": "2026-12-28T02:35:00Z" },
+      { "counterpartyKey": "new-probe-h7b", "amountMinor": 15000, "timestamp": "2026-12-28T02:39:00Z" },
+      { "counterpartyKey": "new-probe-h7c", "amountMinor": 25000, "timestamp": "2026-12-28T02:44:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "new-mule-h7",
+      "amountMinor": 140000,
+      "timestamp": "2026-12-28T02:48:00Z"
+    }
+  },
+  {
+    "id": "HOLD-08",
+    "category": "LEGITIMATE_LOOKALIKE",
+    "expectedHighRisk": false,
+    "description": "Look-alike: Daytime $200 round gift to a new payee over $45-$140 history",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 8450, "timestamp": "2026-12-19T16:00:00Z" },
+      { "counterpartyKey": "merchant-utility", "amountMinor": 13800, "timestamp": "2026-12-22T11:15:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 4720, "timestamp": "2026-12-25T10:30:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 9600, "timestamp": "2026-12-27T17:20:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "friend-gift-new",
+      "amountMinor": 20000,
+      "timestamp": "2026-12-28T16:00:00Z"
+    }
+  },
+  {
+    "id": "HOLD-09",
+    "category": "LEGITIMATE_LOOKALIKE",
+    "expectedHighRisk": false,
+    "description": "Look-alike: 03:15Z $31.20 late-night purchase at repeat pharmacy",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-pharmacy", "amountMinor": 2840, "timestamp": "2026-12-18T18:10:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 6590, "timestamp": "2026-12-21T16:40:00Z" },
+      { "counterpartyKey": "merchant-pharmacy", "amountMinor": 3480, "timestamp": "2026-12-25T19:15:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 1820, "timestamp": "2026-12-27T09:50:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "merchant-pharmacy",
+      "amountMinor": 3120,
+      "timestamp": "2026-12-28T03:15:00Z"
+    }
+  },
+  {
+    "id": "HOLD-10",
+    "category": "LEGITIMATE_LOOKALIKE",
+    "expectedHighRisk": false,
+    "description": "Look-alike: 00:40Z $29.95 rideshare to new payee (small non-round, low velocity)",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 5840, "timestamp": "2026-12-19T17:30:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 2410, "timestamp": "2026-12-22T10:00:00Z" },
+      { "counterpartyKey": "merchant-utility", "amountMinor": 7120, "timestamp": "2026-12-25T14:15:00Z" },
+      { "counterpartyKey": "merchant-dining", "amountMinor": 4950, "timestamp": "2026-12-27T20:20:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "cab-night-new",
+      "amountMinor": 2995,
+      "timestamp": "2026-12-28T00:40:00Z"
+    }
+  },
+  {
+    "id": "HOLD-11",
+    "category": "LEGITIMATE_LOOKALIKE",
+    "expectedHighRisk": false,
+    "description": "Look-alike: Daytime $2,200 round rent to known landlord (high z-score vs daily spend)",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "landlord-h11", "amountMinor": 220000, "timestamp": "2026-11-28T10:30:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 2450, "timestamp": "2026-12-12T08:40:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 6120, "timestamp": "2026-12-17T17:50:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 1890, "timestamp": "2026-12-21T09:15:00Z" },
+      { "counterpartyKey": "merchant-utility", "amountMinor": 8410, "timestamp": "2026-12-24T13:10:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "landlord-h11",
+      "amountMinor": 220000,
+      "timestamp": "2026-12-28T10:30:00Z"
+    }
+  },
+  {
+    "id": "HOLD-12",
+    "category": "LEGITIMATE_LOOKALIKE",
+    "expectedHighRisk": false,
+    "description": "Look-alike: Daytime 4 quick micro lunch splits ($14.50-$22.00 in 9m) to known friend",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "friend-sam", "amountMinor": 2150, "timestamp": "2026-12-21T12:15:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 4980, "timestamp": "2026-12-24T18:00:00Z" },
+      { "counterpartyKey": "friend-sam", "amountMinor": 1450, "timestamp": "2026-12-28T12:41:00Z" },
+      { "counterpartyKey": "friend-sam", "amountMinor": 1925, "timestamp": "2026-12-28T12:44:00Z" },
+      { "counterpartyKey": "friend-sam", "amountMinor": 1640, "timestamp": "2026-12-28T12:47:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "friend-sam",
+      "amountMinor": 2200,
+      "timestamp": "2026-12-28T12:50:00Z"
+    }
+  },
+  {
+    "id": "HOLD-13",
+    "category": "LEGITIMATE_LOOKALIKE",
+    "expectedHighRisk": false,
+    "description": "Look-alike: Daytime $785.40 mechanic invoice to new garage (high z-score + new payee, non-round, low velocity)",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 8150, "timestamp": "2026-12-19T17:15:00Z" },
+      { "counterpartyKey": "merchant-utility", "amountMinor": 12400, "timestamp": "2026-12-22T10:40:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 3920, "timestamp": "2026-12-25T11:25:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 9840, "timestamp": "2026-12-27T16:50:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "mechanic-new",
+      "amountMinor": 78540,
+      "timestamp": "2026-12-28T11:45:00Z"
+    }
+  },
+  {
+    "id": "HOLD-14",
+    "category": "LEGITIMATE_LOOKALIKE",
+    "expectedHighRisk": false,
+    "description": "Look-alike: Evening 19:20Z $400 round transfer to known family account",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "family-account", "amountMinor": 30000, "timestamp": "2026-12-05T19:00:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 11200, "timestamp": "2026-12-18T17:30:00Z" },
+      { "counterpartyKey": "merchant-utility", "amountMinor": 16500, "timestamp": "2026-12-22T12:15:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 14800, "timestamp": "2026-12-26T16:40:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "family-account",
+      "amountMinor": 40000,
+      "timestamp": "2026-12-28T19:20:00Z"
+    }
+  },
+  {
+    "id": "HOLD-15",
+    "category": "LEGITIMATE_NORMAL",
+    "expectedHighRisk": false,
+    "description": "Normal afternoon grocery purchase $72.15 at repeat merchant",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 6840, "timestamp": "2026-12-19T16:20:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 2150, "timestamp": "2026-12-22T09:10:00Z" },
+      { "counterpartyKey": "merchant-utility", "amountMinor": 9200, "timestamp": "2026-12-25T13:00:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 6420, "timestamp": "2026-12-27T17:05:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "merchant-grocery",
+      "amountMinor": 7215,
+      "timestamp": "2026-12-28T16:40:00Z"
+    }
+  },
+  {
+    "id": "HOLD-16",
+    "category": "LEGITIMATE_NORMAL",
+    "expectedHighRisk": false,
+    "description": "Normal evening dining purchase $34.60 at repeat restaurant",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-dining", "amountMinor": 3180, "timestamp": "2026-12-19T19:15:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 1490, "timestamp": "2026-12-22T08:50:00Z" },
+      { "counterpartyKey": "merchant-dining", "amountMinor": 3890, "timestamp": "2026-12-25T19:40:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 5210, "timestamp": "2026-12-27T17:25:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "merchant-dining",
+      "amountMinor": 3460,
+      "timestamp": "2026-12-28T19:05:00Z"
+    }
+  },
+  {
+    "id": "HOLD-17",
+    "category": "LEGITIMATE_NORMAL",
+    "expectedHighRisk": false,
+    "description": "Normal morning transit fare $12.50 to repeat transit provider",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-transit", "amountMinor": 1180, "timestamp": "2026-12-24T09:00:00Z" },
+      { "counterpartyKey": "merchant-transit", "amountMinor": 1320, "timestamp": "2026-12-25T09:10:00Z" },
+      { "counterpartyKey": "merchant-transit", "amountMinor": 1210, "timestamp": "2026-12-26T08:55:00Z" },
+      { "counterpartyKey": "merchant-transit", "amountMinor": 1290, "timestamp": "2026-12-27T09:05:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "merchant-transit",
+      "amountMinor": 1250,
+      "timestamp": "2026-12-28T09:05:00Z"
+    }
+  },
+  {
+    "id": "HOLD-18",
+    "category": "LEGITIMATE_NORMAL",
+    "expectedHighRisk": false,
+    "description": "Normal daytime freelance invoice $310.25 matching $250-$380 history",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "contractor-02", "amountMinor": 25400, "timestamp": "2026-12-18T14:00:00Z" },
+      { "counterpartyKey": "contractor-02", "amountMinor": 34800, "timestamp": "2026-12-21T15:10:00Z" },
+      { "counterpartyKey": "contractor-02", "amountMinor": 29250, "timestamp": "2026-12-24T13:45:00Z" },
+      { "counterpartyKey": "contractor-02", "amountMinor": 37600, "timestamp": "2026-12-26T14:20:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "contractor-02",
+      "amountMinor": 31025,
+      "timestamp": "2026-12-28T14:30:00Z"
+    }
+  },
+  {
+    "id": "HOLD-19",
+    "category": "LEGITIMATE_NORMAL",
+    "expectedHighRisk": false,
+    "description": "Normal small $15.99 lunchtime purchase at new merchant",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 4120, "timestamp": "2026-12-20T17:00:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 1850, "timestamp": "2026-12-23T09:25:00Z" },
+      { "counterpartyKey": "merchant-utility", "amountMinor": 6400, "timestamp": "2026-12-26T11:50:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 4890, "timestamp": "2026-12-27T16:35:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "ebook-new",
+      "amountMinor": 1599,
+      "timestamp": "2026-12-28T12:10:00Z"
+    }
+  },
+  {
+    "id": "HOLD-20",
+    "category": "LEGITIMATE_NORMAL",
+    "expectedHighRisk": false,
+    "description": "Normal afternoon pharmacy purchase $28.40 at repeat pharmacy",
+    "priorOutgoingTransfers": [
+      { "counterpartyKey": "merchant-pharmacy", "amountMinor": 2650, "timestamp": "2026-12-19T17:30:00Z" },
+      { "counterpartyKey": "merchant-grocery", "amountMinor": 5920, "timestamp": "2026-12-22T16:15:00Z" },
+      { "counterpartyKey": "merchant-pharmacy", "amountMinor": 3190, "timestamp": "2026-12-25T18:05:00Z" },
+      { "counterpartyKey": "merchant-coffee", "amountMinor": 1740, "timestamp": "2026-12-27T10:20:00Z" }
+    ],
+    "candidate": {
+      "counterpartyKey": "merchant-pharmacy",
+      "amountMinor": 2840,
+      "timestamp": "2026-12-28T17:50:00Z"
+    }
+  }
+]
