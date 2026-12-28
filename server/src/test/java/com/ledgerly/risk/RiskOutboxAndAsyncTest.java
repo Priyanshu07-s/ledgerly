@@ -31,11 +31,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +50,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import tools.jackson.core.type.TypeReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -70,7 +74,7 @@ class RiskOutboxAndAsyncTest {
         @Bean
         @Primary
         MutableClock testOutboxClock() {
-            return new MutableClock(Instant.parse("2026-12-28T14:00:00Z"));
+            return new MutableClock(Instant.now().truncatedTo(ChronoUnit.MILLIS));
         }
     }
 
@@ -158,7 +162,11 @@ class RiskOutboxAndAsyncTest {
         ));
         drainAsyncAndPoll(outboxConsumer);
 
-        // Make consumer sleep 400ms then fail
+        // Shift test clock ahead of DB wall clock to verify enqueue + consumer use one consistent Clock source
+        outboxClock.advance(Duration.ofSeconds(30));
+        Instant expectedEnqueuedAt = outboxClock.instant();
+
+        // Make consumer sleep 250ms then fail
         CountDownLatch failureRecordedLatch = new CountDownLatch(1);
         doAnswer(invocation -> {
             try {
@@ -185,13 +193,23 @@ class RiskOutboxAndAsyncTest {
         assertThat(dstBalance.balanceMinor()).isEqualTo(20_000L);
 
         Map<String, Object> outboxRow = jdbcTemplate.queryForMap(
-            "SELECT status, attempts, last_error, processed_at FROM outbox_events WHERE aggregate_id = ? ORDER BY id DESC LIMIT 1",
+            """
+            SELECT status, attempts, last_error, processed_at, created_at, next_attempt_at
+              FROM outbox_events
+             WHERE aggregate_id = ?
+             ORDER BY id DESC
+             LIMIT 1
+            """,
             String.valueOf(tx.id())
         );
         assertThat(outboxRow.get("status")).isEqualTo("PENDING");
         assertThat(((Number) outboxRow.get("attempts")).intValue()).isEqualTo(1);
         assertThat((String) outboxRow.get("last_error")).contains("simulated risk scorer outage");
         assertThat(outboxRow.get("processed_at")).isNull();
+        Instant createdAt = ((Timestamp) outboxRow.get("created_at")).toInstant();
+        Instant nextAttemptAt = ((Timestamp) outboxRow.get("next_attempt_at")).toInstant();
+        assertThat(createdAt).isEqualTo(expectedEnqueuedAt);
+        assertThat(nextAttemptAt).isEqualTo(expectedEnqueuedAt.plusMillis(5000));
         assertThat(countAssessmentsForTx(tx.id())).isZero();
 
         // Immediate poll respects retry backoff
@@ -355,6 +373,149 @@ class RiskOutboxAndAsyncTest {
             (Object) txIds.stream().map(String::valueOf).toArray(String[]::new)
         );
         assertThat(pendingOrFailed).isZero();
+    }
+
+    @Test
+    void adminCanListFailedOutboxEventsAndAuditRequeue() throws Exception {
+        AccountResult src = ledgerService.createAccount(
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin", "admin", "req-req-1")
+        );
+        AccountResult dst = ledgerService.createAccount(
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin", "admin", "req-req-2")
+        );
+        drainAsyncAndPoll(outboxConsumer);
+
+        ledgerService.transfer(new TransferCommand(
+            "admin", "idemp-rqf-" + UUID.randomUUID(),
+            LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, src.id(), 80_000L, "fund", "req-req-3"
+        ));
+        drainAsyncAndPoll(outboxConsumer);
+
+        doThrow(new IllegalStateException("downstream unavailable"))
+            .when(riskScoringService).assessAndRecord(anyLong());
+
+        TransactionResult tx = ledgerService.transfer(new TransferCommand(
+            "admin", "idemp-rq-" + UUID.randomUUID(),
+            src.id(), dst.id(), 12_000L, "requeue-target", "req-req-4"
+        ));
+
+        waitUntilOutboxAttemptsAtLeast(tx.id(), 1);
+        outboxClock.advance(Duration.ofSeconds(6));
+        assertThat(outboxConsumer.processNextPendingEvent()).isTrue();
+        outboxClock.advance(Duration.ofSeconds(6));
+        assertThat(outboxConsumer.processNextPendingEvent()).isTrue();
+
+        Long failedEventId = jdbcTemplate.queryForObject(
+            "SELECT id FROM outbox_events WHERE aggregate_id = ? AND status = 'FAILED' ORDER BY id DESC LIMIT 1",
+            Long.class,
+            String.valueOf(tx.id())
+        );
+        assertThat(failedEventId).isNotNull();
+
+        String adminToken = TestAuthClient.loginForToken(
+            httpClient, objectMapper, port, "admin", TestSecurityCredentials.ADMIN_PASSWORD
+        );
+        String analystToken = TestAuthClient.loginForToken(
+            httpClient, objectMapper, port, "analyst", TestSecurityCredentials.ANALYST_PASSWORD
+        );
+        String clientToken = TestAuthClient.loginForToken(
+            httpClient, objectMapper, port, "client", TestSecurityCredentials.CLIENT_PASSWORD
+        );
+
+        // Unauthenticated gets 401; CLIENT and ANALYST get 403
+        assertThat(sendGet("/api/outbox/failed", null).statusCode()).isEqualTo(401);
+        assertThat(sendGet("/api/outbox/failed", clientToken).statusCode()).isEqualTo(403);
+        assertThat(sendGet("/api/outbox/failed", analystToken).statusCode()).isEqualTo(403);
+        assertThat(sendPost("/api/outbox/" + failedEventId + "/requeue", clientToken, "req-c-rq").statusCode())
+            .isEqualTo(403);
+        assertThat(sendPost("/api/outbox/" + failedEventId + "/requeue", analystToken, "req-a-rq").statusCode())
+            .isEqualTo(403);
+
+        // ADMIN lists FAILED events
+        HttpResponse<String> listResp = sendGet("/api/outbox/failed", adminToken);
+        assertThat(listResp.statusCode()).isEqualTo(200);
+        List<Map<String, Object>> failedList = objectMapper.readValue(listResp.body(), new TypeReference<>() {});
+        assertThat(failedList)
+            .anySatisfy(item -> {
+                assertThat(((Number) item.get("id")).longValue()).isEqualTo(failedEventId);
+                assertThat(item.get("status")).isEqualTo("FAILED");
+                assertThat(((Number) item.get("attempts")).intValue()).isEqualTo(3);
+                assertThat((String) item.get("lastError")).contains("downstream unavailable");
+            });
+
+        // ADMIN requeues -> PENDING, attempts=0, audited
+        Instant requeueClockTime = outboxClock.instant();
+        HttpResponse<String> requeueResp = sendPost(
+            "/api/outbox/" + failedEventId + "/requeue",
+            adminToken,
+            "req-admin-rq"
+        );
+        assertThat(requeueResp.statusCode()).isEqualTo(200);
+        Map<String, Object> requeued = objectMapper.readValue(requeueResp.body(), new TypeReference<>() {});
+        assertThat(requeued.get("status")).isEqualTo("PENDING");
+        assertThat(((Number) requeued.get("attempts")).intValue()).isZero();
+        assertThat(requeued.get("lastError")).isNull();
+        assertThat(requeued.get("processedAt")).isNull();
+
+        Instant dbNextAttempt = jdbcTemplate.queryForObject(
+            "SELECT next_attempt_at FROM outbox_events WHERE id = ?",
+            (rs, rowNum) -> rs.getObject("next_attempt_at", OffsetDateTime.class).toInstant(),
+            failedEventId
+        );
+        assertThat(dbNextAttempt).isEqualTo(requeueClockTime);
+
+        Map<String, Object> auditRow = jdbcTemplate.queryForMap(
+            """
+            SELECT actor, action, request_id, details::text AS details_json
+              FROM audit_log
+             WHERE entity_type = 'OUTBOX_EVENT'
+               AND entity_id = ?
+            """,
+            String.valueOf(failedEventId)
+        );
+        assertThat(auditRow.get("actor")).isEqualTo("admin");
+        assertThat(auditRow.get("action")).isEqualTo("OUTBOX_EVENT_REQUEUED");
+        assertThat(auditRow.get("request_id")).isEqualTo("req-admin-rq");
+
+        // Requeuing a non-FAILED event returns 409
+        assertThat(sendPost("/api/outbox/" + failedEventId + "/requeue", adminToken, "req-dup-rq").statusCode())
+            .isEqualTo(409);
+
+        // Once healthy, processing succeeds and leaves no FAILED events for this id
+        Mockito.reset(riskScoringService);
+        outboxConsumer.processPendingBatch();
+        String finalStatus = jdbcTemplate.queryForObject(
+            "SELECT status FROM outbox_events WHERE id = ?",
+            String.class,
+            failedEventId
+        );
+        assertThat(finalStatus).isEqualTo("PROCESSED");
+        assertThat(countAssessmentsForTx(tx.id())).isEqualTo(1);
+    }
+
+    private HttpResponse<String> sendGet(String path, String token) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+            .uri(URI.create("http://localhost:" + port + path))
+            .timeout(Duration.ofSeconds(30))
+            .GET();
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> sendPost(String path, String token, String requestId) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+            .uri(URI.create("http://localhost:" + port + path))
+            .timeout(Duration.ofSeconds(30))
+            .POST(HttpRequest.BodyPublishers.noBody());
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        if (requestId != null) {
+            builder.header("X-Request-Id", requestId);
+        }
+        return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private void drainAsyncAndPoll(RiskOutboxConsumer consumer) {

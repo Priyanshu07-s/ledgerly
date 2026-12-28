@@ -129,6 +129,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/accounts/*/unfreeze").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/reviews", "/api/reviews/*").hasAnyRole("ADMIN", "ANALYST")
                 .requestMatchers(HttpMethod.POST, "/api/reviews/*/approve", "/api/reviews/*/reject").hasAnyRole("ADMIN", "ANALYST")
+                .requestMatchers(HttpMethod.GET, "/api/outbox/failed").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/outbox/*/requeue").hasRole("ADMIN")
                 .anyRequest().authenticated()
             )
             .exceptionHandling(ex -> ex

@@ -8,6 +8,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.Map;
 
 /**
@@ -19,28 +22,39 @@ public class OutboxService {
 
     private static final String INSERT_OUTBOX_SQL =
         """
-        INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload, status)
-        VALUES (?, ?, ?, CAST(? AS jsonb), 'PENDING')
+        INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload, status, created_at, next_attempt_at)
+        VALUES (?, ?, ?, CAST(? AS jsonb), 'PENDING', ?, ?)
         RETURNING id
         """;
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
+    private final Clock clock;
 
     @Autowired
     public OutboxService(
         JdbcTemplate jdbcTemplate,
         ObjectMapper objectMapper,
-        ApplicationEventPublisher eventPublisher
+        ApplicationEventPublisher eventPublisher,
+        Clock clock
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
         this.eventPublisher = eventPublisher;
+        this.clock = clock;
+    }
+
+    public OutboxService(
+        JdbcTemplate jdbcTemplate,
+        ObjectMapper objectMapper,
+        ApplicationEventPublisher eventPublisher
+    ) {
+        this(jdbcTemplate, objectMapper, eventPublisher, Clock.systemUTC());
     }
 
     public OutboxService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
-        this(jdbcTemplate, objectMapper, null);
+        this(jdbcTemplate, objectMapper, null, Clock.systemUTC());
     }
 
     @Transactional(propagation = Propagation.REQUIRED)
@@ -51,13 +65,16 @@ public class OutboxService {
         Map<String, Object> payload
     ) {
         String payloadJson = objectMapper.writeValueAsString(payload == null ? Map.of() : payload);
+        Timestamp nowTs = Timestamp.from(clock.instant());
         Long id = jdbcTemplate.queryForObject(
             INSERT_OUTBOX_SQL,
             Long.class,
             aggregateType,
             aggregateId,
             eventType,
-            payloadJson
+            payloadJson,
+            nowTs,
+            nowTs
         );
         if (id == null) {
             throw new IllegalStateException("Failed to insert outbox_events record");

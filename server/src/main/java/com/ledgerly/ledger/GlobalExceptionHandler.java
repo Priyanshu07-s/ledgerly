@@ -1,5 +1,6 @@
 package com.ledgerly.ledger;
 
+import com.ledgerly.risk.OutboxRequeueConflictException;
 import com.ledgerly.risk.ReviewAlreadyDecidedException;
 import com.ledgerly.security.RequestSizeLimitFilter.RequestTooLargeException;
 import org.springframework.http.HttpStatus;
@@ -65,6 +66,12 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiErrorResponse> handleReviewAlreadyDecided(ReviewAlreadyDecidedException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(ApiErrorResponse.of("REVIEW_ALREADY_DECIDED", ex.getMessage()));
+    }
+
+    @ExceptionHandler(OutboxRequeueConflictException.class)
+    public ResponseEntity<ApiErrorResponse> handleOutboxRequeueConflict(OutboxRequeueConflictException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(ApiErrorResponse.of("OUTBOX_EVENT_NOT_FAILED", ex.getMessage()));
     }
 
     @ExceptionHandler(InvalidLedgerRequestException.class)

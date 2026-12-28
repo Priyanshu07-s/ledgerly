@@ -61,7 +61,7 @@ public class RiskScoringService {
            AND t.reverses_id IS NULL
            AND t.status IN ('POSTED', 'REVERSED')
            AND t.created_at >= ?
-           AND (t.created_at < ? OR (t.created_at = ? AND t.id <= ?))
+           AND t.id <= ?
         """;
 
     private static final String PRIOR_AMOUNTS_SQL =
@@ -73,7 +73,7 @@ public class RiskScoringService {
            AND je.direction = 'DEBIT'
            AND t.reverses_id IS NULL
            AND t.status IN ('POSTED', 'REVERSED')
-           AND (t.created_at < ? OR (t.created_at = ? AND t.id < ?))
+           AND t.id < ?
          ORDER BY t.created_at ASC, t.id ASC
         """;
 
@@ -92,7 +92,7 @@ public class RiskScoringService {
                AND ce.direction = 'CREDIT'
              WHERE t.reverses_id IS NULL
                AND t.status IN ('POSTED', 'REVERSED')
-               AND (t.created_at < ? OR (t.created_at = ? AND t.id < ?))
+               AND t.id < ?
         )
         """;
 
@@ -174,7 +174,9 @@ public class RiskScoringService {
         }
 
         RiskAssessmentResult result = inserted.getFirst();
-        if (result.riskLevel() == RiskLevel.HIGH) {
+        if (result.riskLevel() == RiskLevel.HIGH
+            && context.reversesId() == null
+            && !"REVERSAL".equals(context.transactionStatus())) {
             jdbcTemplate.update(INSERT_REVIEW_ITEM_SQL, result.transactionId(), result.id());
         }
         return result;
@@ -206,31 +208,15 @@ public class RiskScoringService {
         ZonedDateTime localTime = context.createdAt().atZone(zoneId);
         int localHour = localTime.getHour();
 
+        if ("REVERSAL".equals(context.transactionStatus()) || context.reversesId() != null) {
+            return baselineLowEvaluation(context, localHour, zoneId, false, "Reversal transaction");
+        }
+
         if (context.sourceIsSystem()) {
-            RiskSignals baselineSignals = new RiskSignals(
-                context.sourceAccountId(),
-                context.destinationAccountId(),
-                context.amountMinor(),
-                true,
-                0,
-                properties.getVelocity().getWindowMinutes(),
-                false,
-                0,
-                0.0,
-                0.0,
-                0.0,
-                false,
-                false,
-                false,
-                false,
-                localHour,
-                zoneId.getId()
-            );
-            return new ComputedEvaluation(0, RiskLevel.LOW, baselineSignals, List.of("System funding transfer"));
+            return baselineLowEvaluation(context, localHour, zoneId, true, "System funding transfer");
         }
 
         Instant createdAt = context.createdAt();
-        Timestamp createdTs = Timestamp.from(createdAt);
         Timestamp windowStartTs = Timestamp.from(
             createdAt.minusSeconds(properties.getVelocity().getWindowMinutes() * 60L)
         );
@@ -240,8 +226,6 @@ public class RiskScoringService {
             Integer.class,
             context.sourceAccountId(),
             windowStartTs,
-            createdTs,
-            createdTs,
             context.transactionId()
         );
         int velocityCount = velocityObj == null ? 1 : velocityObj;
@@ -251,8 +235,6 @@ public class RiskScoringService {
             PRIOR_AMOUNTS_SQL,
             Long.class,
             context.sourceAccountId(),
-            createdTs,
-            createdTs,
             context.transactionId()
         );
 
@@ -281,8 +263,6 @@ public class RiskScoringService {
             Boolean.class,
             context.sourceAccountId(),
             context.destinationAccountId(),
-            createdTs,
-            createdTs,
             context.transactionId()
         );
         boolean newCounterparty = priorExistsObj == null || !priorExistsObj;
@@ -393,6 +373,35 @@ public class RiskScoringService {
             return hour >= startHour && hour < endHour;
         }
         return hour >= startHour || hour < endHour;
+    }
+
+    private ComputedEvaluation baselineLowEvaluation(
+        TxContext context,
+        int localHour,
+        ZoneId zoneId,
+        boolean systemFunding,
+        String reason
+    ) {
+        RiskSignals baselineSignals = new RiskSignals(
+            context.sourceAccountId(),
+            context.destinationAccountId(),
+            context.amountMinor(),
+            systemFunding,
+            0,
+            properties.getVelocity().getWindowMinutes(),
+            false,
+            0,
+            0.0,
+            0.0,
+            0.0,
+            false,
+            false,
+            false,
+            false,
+            localHour,
+            zoneId.getId()
+        );
+        return new ComputedEvaluation(0, RiskLevel.LOW, baselineSignals, List.of(reason));
     }
 
     private static double roundTwoDecimals(double value) {

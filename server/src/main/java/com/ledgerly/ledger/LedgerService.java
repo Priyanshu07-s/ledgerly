@@ -645,8 +645,8 @@ public class LedgerService {
     ) {
         InsertedTransaction inserted = jdbcTemplate.queryForObject(
             """
-            INSERT INTO transactions (status, reverses_id, memo, created_by)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO transactions (status, reverses_id, memo, created_by, created_at)
+            VALUES (?, ?, ?, ?, clock_timestamp())
             RETURNING id, created_at
             """,
             (rs, rowNum) -> new InsertedTransaction(
