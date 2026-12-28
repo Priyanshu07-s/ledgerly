@@ -1,6 +1,9 @@
 spring:
   application:
     name: ledgerly
+  jackson:
+    deserialization:
+      accept-float-as-int: false
   datasource:
     url: ${LEDGERLY_DB_URL:jdbc:postgresql://localhost:5432/ledgerly}
     username: ${LEDGERLY_APP_DB_USER:ledgerly_app}
@@ -15,8 +18,3 @@ spring:
     url: ${LEDGERLY_DB_URL:jdbc:postgresql://localhost:5432/ledgerly}
     user: ${LEDGERLY_DB_USER:}
     password: ${LEDGERLY_DB_PASSWORD:}
-server:
-  http2:
-    enabled: true
-  tomcat:
-    accept-count: 2048

@@ -13,3 +13,8 @@ spring:
     url: ${LEDGERLY_TEST_DB_URL}
     user: ${LEDGERLY_TEST_DB_USER}
     password: ${LEDGERLY_TEST_DB_PASSWORD}
+server:
+  http2:
+    enabled: true
+  tomcat:
+    accept-count: 2048

@@ -19,8 +19,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 public class LedgerController {
 
-    private static final String DEFAULT_REVERSAL_ACTOR = "local-client";
-
     private final LedgerService ledgerService;
 
     public LedgerController(LedgerService ledgerService) {
@@ -65,14 +63,13 @@ public class LedgerController {
     @PostMapping("/transactions/{id}/reverse")
     public ResponseEntity<TransactionResult> reverseTransaction(
         @PathVariable long id,
-        @RequestHeader(value = "X-Client-Id", required = false) String clientId,
+        @RequestHeader("X-Client-Id") String clientId,
         @RequestHeader(value = "X-Request-Id", required = false) String requestId,
         @Valid @RequestBody(required = false) ReverseTransactionRequest request
     ) {
-        String actor = clientId != null ? clientId : DEFAULT_REVERSAL_ACTOR;
         String memo = request != null ? request.memo() : null;
         TransactionResult result = ledgerService.reverseTransaction(
-            new ReverseTransactionCommand(id, actor, memo, requestId)
+            new ReverseTransactionCommand(id, clientId, memo, requestId)
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(result);
     }

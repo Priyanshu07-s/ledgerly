@@ -113,6 +113,21 @@ class LedgerHttpAndConcurrencyTest {
         );
         assertThat(missingKey.statusCode()).isEqualTo(400);
 
+        // Decimal amountMinor (10.99) -> 400 and changes nothing
+        long txBeforeDecimal = tableCount("transactions");
+        String decimalBody = """
+            {"sourceAccountId": %d, "destinationAccountId": %d, "amountMinor": 10.99, "memo": "decimal"}
+            """.formatted(alice.id(), bob.id());
+        HttpResponse<String> decimalResp = sendPostJson(
+            "/api/transfers",
+            Map.of("X-Client-Id", "http-alice", "Idempotency-Key", uniqueKey()),
+            decimalBody
+        );
+        assertThat(decimalResp.statusCode()).isEqualTo(400);
+        assertThat(tableCount("transactions")).isEqualTo(txBeforeDecimal);
+        assertThat(getBalanceHttp(alice.id()).balanceMinor()).isEqualTo(777L);
+        assertThat(getBalanceHttp(bob.id()).balanceMinor()).isZero();
+
         // Insufficient funds -> 422 and error body must not include balance (777)
         HttpResponse<String> insufficient = postTransferHttp(
             "http-alice",
@@ -140,8 +155,18 @@ class LedgerHttpAndConcurrencyTest {
         assertThat(aliceBal.balanceMinor()).isEqualTo(677L);
         assertThat(getBalanceHttp(LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID).cachedVersion()).isNull();
 
-        // Reverse via HTTP -> 201, second reverse -> 409, missing tx -> 404
+        // Reverse without X-Client-Id -> 400 and leaves transaction POSTED
         TransactionResult posted = objectMapper.readValue(first.body(), TransactionResult.class);
+        HttpResponse<String> missingClientOnReverse = postJson(
+            "/api/transactions/" + posted.id() + "/reverse",
+            Map.of(),
+            Map.of("memo", "missing client")
+        );
+        assertThat(missingClientOnReverse.statusCode()).isEqualTo(400);
+        assertThat(getBalanceHttp(alice.id()).balanceMinor()).isEqualTo(677L);
+        assertThat(getBalanceHttp(bob.id()).balanceMinor()).isEqualTo(100L);
+
+        // Reverse via HTTP -> 201, second reverse -> 409, missing tx -> 404
         HttpResponse<String> reversed = postJson(
             "/api/transactions/" + posted.id() + "/reverse",
             Map.of("X-Client-Id", "admin"),
@@ -358,6 +383,7 @@ class LedgerHttpAndConcurrencyTest {
         CountDownLatch ready = new CountDownLatch(threadCount);
         CountDownLatch start = new CountDownLatch(1);
         AtomicInteger succeeded = new AtomicInteger();
+        AtomicInteger failed = new AtomicInteger();
 
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<?>> futures = new ArrayList<>(threadCount);
@@ -373,8 +399,11 @@ class LedgerHttpAndConcurrencyTest {
                         HttpResponse<String> resp = postTransferHttp(
                             client, uniqueKey(), source, dest, 10L, "opposing"
                         );
-                        assertThat(resp.statusCode()).isEqualTo(201);
-                        succeeded.incrementAndGet();
+                        if (resp.statusCode() == 201) {
+                            succeeded.incrementAndGet();
+                        } else {
+                            failed.incrementAndGet();
+                        }
                     }
                     return null;
                 }));
@@ -389,10 +418,11 @@ class LedgerHttpAndConcurrencyTest {
 
         int total = threadCount * iterationsPerThread;
         System.out.printf(
-            "[OPPOSING-TRANSFERS] threads=%d requests=%d hikariPoolSize=%d succeeded201=%d deadlocks=0%n",
-            threadCount, total, hikariPoolSize(), succeeded.get()
+            "[OPPOSING-TRANSFERS] threads=%d requests=%d hikariPoolSize=%d succeeded201=%d failed=%d%n",
+            threadCount, total, hikariPoolSize(), succeeded.get(), failed.get()
         );
 
+        assertThat(failed.get()).isZero();
         assertThat(succeeded.get()).isEqualTo(total);
         assertThat(getBalanceHttp(acctA.id()).balanceMinor()).isEqualTo(100_000L);
         assertThat(getBalanceHttp(acctB.id()).balanceMinor()).isEqualTo(100_000L);
