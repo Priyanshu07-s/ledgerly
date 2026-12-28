@@ -18,3 +18,7 @@ spring:
     url: ${LEDGERLY_DB_URL:jdbc:postgresql://localhost:5432/ledgerly}
     user: ${LEDGERLY_DB_USER:}
     password: ${LEDGERLY_DB_PASSWORD:}
+ledgerly:
+  reconciliation:
+    schedule-enabled: true
+    fixed-delay-ms: 60000

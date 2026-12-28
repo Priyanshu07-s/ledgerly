@@ -10,9 +10,9 @@
 
 # 
 
-# DONE: Step 1 (Maven project, Flyway V1 schema & immutability triggers), Step 2 (ledger & audit services, idempotency, outbox, reversals), and Step 3 (REST endpoints, global exception handler, HTTP concurrency/idempotency/deadlock/reversal tests).
+# DONE: Milestones 1 & 2 complete — Step 1 (Maven project, V1 schema, immutability triggers), Step 2 (ledger & audit services, idempotency, outbox, reversals), Step 3 (REST endpoints, HTTP concurrency/idempotency/deadlock/reversal tests), and Reconciliation (L8: snapshot reader, POST /api/reconciliation, scheduled runner disabled in tests).
 
-# NEXT: Reconciliation job (PRD L8) and Milestone 3 (risk scoring, outbox consumer, Spring AI explanation) as instructed.
+# NEXT: Milestone 3 (risk scoring, outbox consumer, Spring AI explanation) as instructed.
 
 # OUT OF SCOPE (do not build, do not suggest): real payments, multi-currency, KYC, statements, microservices, Kafka, Redis, GraphQL, anything under "Stretch" in the PRD unless I say so.
 

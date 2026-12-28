@@ -18,3 +18,6 @@ server:
     enabled: true
   tomcat:
     accept-count: 2048
+ledgerly:
+  reconciliation:
+    schedule-enabled: false
