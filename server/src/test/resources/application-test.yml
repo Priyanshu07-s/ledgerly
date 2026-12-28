@@ -21,6 +21,10 @@ server:
 ledgerly:
   reconciliation:
     schedule-enabled: false
+  risk:
+    outbox:
+      schedule-enabled: false
+      async-enabled: false
   security:
     rate-limit:
       login-per-minute: 10000

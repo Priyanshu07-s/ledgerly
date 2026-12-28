@@ -1,5 +1,6 @@
 package com.ledgerly.ledger;
 
+import com.ledgerly.risk.ReviewAlreadyDecidedException;
 import com.ledgerly.security.RequestSizeLimitFilter.RequestTooLargeException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -58,6 +59,12 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiErrorResponse> handleAlreadyReversed(AlreadyReversedException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(ApiErrorResponse.of("ALREADY_REVERSED", ex.getMessage()));
+    }
+
+    @ExceptionHandler(ReviewAlreadyDecidedException.class)
+    public ResponseEntity<ApiErrorResponse> handleReviewAlreadyDecided(ReviewAlreadyDecidedException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(ApiErrorResponse.of("REVIEW_ALREADY_DECIDED", ex.getMessage()));
     }
 
     @ExceptionHandler(InvalidLedgerRequestException.class)

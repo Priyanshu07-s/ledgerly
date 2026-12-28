@@ -75,7 +75,10 @@ class SchemaAndImmutabilityTest {
             "idempotency_records",
             "journal_entries",
             "outbox_events",
-            "transactions"
+            "review_items",
+            "risk_assessments",
+            "transactions",
+            "users"
         );
 
         Map<String, Object> funding = jdbcTemplate.queryForMap(

@@ -26,6 +26,38 @@ ledgerly:
   reconciliation:
     schedule-enabled: true
     fixed-delay-ms: 60000
+  risk:
+    time-zone: ${LEDGERLY_RISK_TIME_ZONE:UTC}
+    velocity:
+      window-minutes: 15
+      min-count: 4
+    z-score:
+      min-history-count: 3
+      threshold: 3.0
+      min-std-dev-floor-minor: 500.0
+    round-number:
+      divisor-minor: 10000
+      min-amount-minor: 10000
+    unusual-hour:
+      start-hour: 0
+      end-hour: 6
+    weights:
+      velocity: 25
+      z-score: 25
+      new-counterparty: 20
+      round-number: 15
+      unusual-hour: 15
+    thresholds:
+      medium: 30
+      high: 60
+    outbox:
+      schedule-enabled: true
+      async-enabled: true
+      poll-interval-ms: 2000
+      batch-size: 20
+      max-attempts: 5
+      retry-delay-ms: 5000
+      lease-seconds: 60
   security:
     jwt:
       secret: ${LEDGERLY_JWT_SECRET:}

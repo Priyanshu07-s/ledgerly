@@ -37,3 +37,18 @@ All numbers below come directly from test output in this repository. No unmeasur
 - **Deadlock proof (`LedgerHttpAndConcurrencyTest#opposingTransfersBetweenTwoAccountsProduceZeroDeadlocks`):** Temporarily removing `.sorted()` in `LedgerService.loadAndLockAccounts` caused the test to fail (`Tests run: 1, Failures: 0, Errors: 1, Skipped: 0`, `expected: 201 but was: 500` on PostgreSQL deadlock). Restoring `.sorted()` returned `succeeded201=500 failed=0`.
 - **Reconciliation discrepancy injection (`ReconciliationTest#detectsEveryInjectedDiscrepancyWithoutAutoCorrectingAndRestores`):** Injected cached balance mismatch (`999` vs `500`), missing `account_balances` row, and unbalanced transaction (`500` DEBIT vs `300` CREDIT) were all detected without auto-correction (`clean=false`), and post-restore reconciliation returned `clean=true`.
 - **Mid-transfer failure rollback (`LedgerServiceTest#forcedMidTransferFailureRollsBackAllStateAtomically`):** Forced exception in `OutboxService.enqueue` rolled back `transactions`, `journal_entries`, `account_balances`, `audit_log`, `idempotency_records`, and `outbox_events` atomically; retry with the same key succeeded.
+
+## Risk Layer: Synthetic Rule Checks (Milestone 3, Task A)
+
+> These numbers measure deterministic rule behavior on authored synthetic scenarios (**synthetic rule checks**, not real-world fraud accuracy). The held-out set was committed alongside the tuning set before scoring rules were written and was kept unused while tuning thresholds and weights.
+
+- **Date:** 2026-12-28
+- **Method:** `.\mvnw.cmd test` (in `server/`, profile `test`, local PostgreSQL `19.0` `ledgerly_test`, `ledgerly.risk.time-zone=UTC`), seeding prior outgoing transfers and candidate transfers via PostgreSQL ledger tables and evaluating `RiskScoringService#assessAndRecord`.
+- **Machine:** Windows 11 (`Microsoft Windows NT 10.0.26300.0`, `amd64`), 8 logical processors, Java `25.0.1+8-LTS-27`, Spring Boot `4.2.1`.
+
+| Dataset (Synthetic Rule Check) | Test Method | Scenarios | TP | FP | TN | FN | Precision | Recall |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Tuning set (`tuning-scenarios.json`: 9 suspicious, 8 legitimate look-alikes, 7 normal) | `RiskScoringTuningTest#evaluateTuningSetSyntheticPrecisionAndRecall` | 24 | 9 | 0 | 15 | 0 | 1.0000 (100.0%) | 1.0000 (100.0%) |
+| Held-out set (`heldout-scenarios.json`: 7 suspicious, 7 legitimate look-alikes, 6 normal) | `RiskScoringAndHeldoutTest#evaluateHeldoutSetSyntheticPrecisionAndRecall` | 20 | 7 | 1 | 12 | 0 | 0.8750 (87.5%) | 1.0000 (100.0%) |
+
+- **Held-out note:** The single false positive (`HOLD-08`, a daytime `$200.00` round gift to a new payee over a `$45–$140` history) scored `60` (`HIGH`) from `zScore=3.35` (`+25`) + `newCounterparty` (`+20`) + `roundNumber` (`+15`).

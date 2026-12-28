@@ -1,5 +1,7 @@
 package com.ledgerly.ledger;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -24,10 +26,21 @@ public class OutboxService {
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public OutboxService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
+    @Autowired
+    public OutboxService(
+        JdbcTemplate jdbcTemplate,
+        ObjectMapper objectMapper,
+        ApplicationEventPublisher eventPublisher
+    ) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
+        this.eventPublisher = eventPublisher;
+    }
+
+    public OutboxService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
+        this(jdbcTemplate, objectMapper, null);
     }
 
     @Transactional(propagation = Propagation.REQUIRED)
@@ -48,6 +61,9 @@ public class OutboxService {
         );
         if (id == null) {
             throw new IllegalStateException("Failed to insert outbox_events record");
+        }
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new OutboxEventEnqueued(id, aggregateType, aggregateId, eventType));
         }
         return id;
     }
