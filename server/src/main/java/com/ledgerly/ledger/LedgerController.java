@@ -1,8 +1,15 @@
 package com.ledgerly.ledger;
 
+import com.ledgerly.ledger.LedgerService.AccountOwnership;
+import com.ledgerly.security.AuthenticatedClient;
+import com.ledgerly.security.UserRole;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -12,8 +19,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Local REST API for core double-entry ledger operations.
- * Uses temporary {@code X-Client-Id} header until JWT authentication is added.
+ * Authenticated REST API for double-entry ledger operations.
+ * Caller {@code client_id} and role are extracted strictly from the verified JWT.
  */
 @RestController
 @RequestMapping("/api")
@@ -26,30 +33,44 @@ public class LedgerController {
     }
 
     @PostMapping("/accounts")
+    @PreAuthorize("hasAnyRole('ADMIN', 'CLIENT')")
     public ResponseEntity<AccountResult> createAccount(
-        @RequestHeader("X-Client-Id") String clientId,
+        @AuthenticationPrincipal Jwt jwt,
         @RequestHeader(value = "X-Request-Id", required = false) String requestId,
         @Valid @RequestBody CreateAccountRequest request
     ) {
+        AuthenticatedClient caller = AuthenticatedClient.from(jwt);
+        String targetOwner = resolveTargetOwner(caller, request.ownerClientId());
+
         AccountResult created = ledgerService.createAccount(new CreateAccountCommand(
             request.accountType(),
             request.currency(),
-            clientId,
-            clientId,
+            targetOwner,
+            caller.clientId(),
             requestId
         ));
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @PostMapping("/transfers")
+    @PreAuthorize("hasAnyRole('ADMIN', 'CLIENT')")
     public ResponseEntity<TransactionResult> createTransfer(
+        @AuthenticationPrincipal Jwt jwt,
         @RequestHeader("Idempotency-Key") String idempotencyKey,
-        @RequestHeader("X-Client-Id") String clientId,
         @RequestHeader(value = "X-Request-Id", required = false) String requestId,
         @Valid @RequestBody CreateTransferRequest request
     ) {
+        AuthenticatedClient caller = AuthenticatedClient.from(jwt);
+        AccountOwnership source = ledgerService.getAccountOwnership(request.sourceAccountId());
+        if (source.system() && caller.role() != UserRole.ADMIN) {
+            throw new AccessDeniedException("Only ADMIN may debit the system funding account");
+        }
+        if (caller.role() == UserRole.CLIENT && !source.ownerClientId().equals(caller.clientId())) {
+            throw new AccessDeniedException("Clients may debit only their own accounts");
+        }
+
         TransactionResult result = ledgerService.transfer(new TransferCommand(
-            clientId,
+            caller.clientId(),
             idempotencyKey,
             request.sourceAccountId(),
             request.destinationAccountId(),
@@ -61,21 +82,69 @@ public class LedgerController {
     }
 
     @PostMapping("/transactions/{id}/reverse")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<TransactionResult> reverseTransaction(
+        @AuthenticationPrincipal Jwt jwt,
         @PathVariable long id,
-        @RequestHeader("X-Client-Id") String clientId,
         @RequestHeader(value = "X-Request-Id", required = false) String requestId,
         @Valid @RequestBody(required = false) ReverseTransactionRequest request
     ) {
+        AuthenticatedClient caller = AuthenticatedClient.from(jwt);
         String memo = request != null ? request.memo() : null;
         TransactionResult result = ledgerService.reverseTransaction(
-            new ReverseTransactionCommand(id, clientId, memo, requestId)
+            new ReverseTransactionCommand(id, caller.clientId(), memo, requestId)
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(result);
     }
 
     @GetMapping("/accounts/{id}/balance")
-    public ResponseEntity<AccountBalanceResult> getAccountBalance(@PathVariable long id) {
+    @PreAuthorize("hasAnyRole('ADMIN', 'ANALYST', 'CLIENT')")
+    public ResponseEntity<AccountBalanceResult> getAccountBalance(
+        @AuthenticationPrincipal Jwt jwt,
+        @PathVariable long id
+    ) {
+        AuthenticatedClient caller = AuthenticatedClient.from(jwt);
+        if (caller.role() == UserRole.CLIENT) {
+            AccountOwnership ownership = ledgerService.getAccountOwnership(id);
+            if (!ownership.ownerClientId().equals(caller.clientId())) {
+                throw new AccessDeniedException("Clients may read only their own accounts");
+            }
+        }
         return ResponseEntity.ok(ledgerService.getAccountBalance(id));
+    }
+
+    @PostMapping("/accounts/{id}/freeze")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<AccountResult> freezeAccount(
+        @AuthenticationPrincipal Jwt jwt,
+        @PathVariable long id,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId
+    ) {
+        AuthenticatedClient caller = AuthenticatedClient.from(jwt);
+        return ResponseEntity.ok(ledgerService.freezeAccount(id, caller.clientId(), requestId));
+    }
+
+    @PostMapping("/accounts/{id}/unfreeze")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<AccountResult> unfreezeAccount(
+        @AuthenticationPrincipal Jwt jwt,
+        @PathVariable long id,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId
+    ) {
+        AuthenticatedClient caller = AuthenticatedClient.from(jwt);
+        return ResponseEntity.ok(ledgerService.unfreezeAccount(id, caller.clientId(), requestId));
+    }
+
+    private String resolveTargetOwner(AuthenticatedClient caller, String requestedOwner) {
+        if (requestedOwner == null) {
+            return caller.clientId();
+        }
+        if (requestedOwner.isBlank()) {
+            throw new InvalidLedgerRequestException("ownerClientId must not be blank");
+        }
+        if (caller.role() == UserRole.CLIENT && !requestedOwner.equals(caller.clientId())) {
+            throw new AccessDeniedException("Clients may create accounts only for themselves");
+        }
+        return requestedOwner;
     }
 }

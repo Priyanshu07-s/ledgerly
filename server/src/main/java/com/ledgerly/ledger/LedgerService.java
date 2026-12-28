@@ -114,6 +114,22 @@ public class LedgerService {
     }
 
     @Transactional(readOnly = true)
+    public AccountOwnership getAccountOwnership(long accountId) {
+        AccountRow account = findAccountById(accountId);
+        return new AccountOwnership(account.id(), account.ownerClientId(), account.system());
+    }
+
+    @Transactional
+    public AccountResult freezeAccount(long accountId, String actor, String requestId) {
+        return updateAccountStatus(accountId, AccountStatus.FROZEN, "ACCOUNT_FROZEN", actor, requestId);
+    }
+
+    @Transactional
+    public AccountResult unfreezeAccount(long accountId, String actor, String requestId) {
+        return updateAccountStatus(accountId, AccountStatus.ACTIVE, "ACCOUNT_UNFROZEN", actor, requestId);
+    }
+
+    @Transactional(readOnly = true)
     public AccountBalanceResult getAccountBalance(long accountId) {
         AccountRow account = findAccountById(accountId);
         if (account.system()) {
@@ -412,6 +428,60 @@ public class LedgerService {
         }
     }
 
+    private AccountResult updateAccountStatus(
+        long accountId,
+        AccountStatus targetStatus,
+        String auditAction,
+        String actor,
+        String requestId
+    ) {
+        requireIdentifier(actor, "actor", MAX_CLIENT_ID_LENGTH);
+
+        AccountRow existing = findAccountById(accountId);
+        if (existing.system()) {
+            throw new InvalidLedgerRequestException("Cannot freeze or unfreeze system account " + accountId);
+        }
+
+        AccountRow updated = jdbcTemplate.queryForObject(
+            """
+            UPDATE accounts
+               SET status = ?,
+                   updated_at = now()
+             WHERE id = ?
+            RETURNING id, account_type, currency, owner_client_id, status, is_system, allow_negative, created_at
+            """,
+            ACCOUNT_ROW_MAPPER,
+            targetStatus.name(),
+            accountId
+        );
+        if (updated == null) {
+            throw new ResourceNotFoundException("Account " + accountId + " not found");
+        }
+
+        CachedBalance cached = findCachedBalance(updated.id());
+
+        auditService.record(new AuditRecordCommand(
+            actor,
+            auditAction,
+            "ACCOUNT",
+            String.valueOf(updated.id()),
+            requestId,
+            Map.of("status", updated.status().name(), "ownerClientId", updated.ownerClientId())
+        ));
+
+        return new AccountResult(
+            updated.id(),
+            updated.accountType(),
+            updated.currency(),
+            updated.ownerClientId(),
+            updated.status(),
+            updated.system(),
+            updated.allowNegative(),
+            cached.balanceMinor(),
+            updated.createdAt()
+        );
+    }
+
     private AccountRow findAccountById(long accountId) {
         List<AccountRow> rows = jdbcTemplate.query(
             """
@@ -654,6 +724,9 @@ public class LedgerService {
             ),
             transactionId
         );
+    }
+
+    public record AccountOwnership(long accountId, String ownerClientId, boolean system) {
     }
 
     private record AccountRow(

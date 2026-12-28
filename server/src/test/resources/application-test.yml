@@ -21,3 +21,8 @@ server:
 ledgerly:
   reconciliation:
     schedule-enabled: false
+  security:
+    rate-limit:
+      login-per-minute: 10000
+      transfer-per-minute: 100000
+    max-request-bytes: 65536

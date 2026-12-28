@@ -10,7 +10,7 @@
 
 # 
 
-# DONE: Milestones 1 & 2 complete — Step 1 (Maven project, V1 schema, immutability triggers), Step 2 (ledger & audit services, idempotency, outbox, reversals), Step 3 (REST endpoints, HTTP concurrency/idempotency/deadlock/reversal tests), and Reconciliation (L8: snapshot reader, POST /api/reconciliation, scheduled runner disabled in tests).
+# DONE: Milestones 1 & 2 complete + docs/RESULTS.md + Security (V2 users table, BCrypt, HS256 JWT, ADMIN/ANALYST/CLIENT RBAC & ownership, freeze/unfreeze endpoints, login & transfer rate limiting, request size limits).
 
 # NEXT: Milestone 3 (risk scoring, outbox consumer, Spring AI explanation) as instructed.
 

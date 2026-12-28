@@ -1,19 +1,21 @@
 package com.ledgerly.ledger;
 
+import com.ledgerly.security.AuthenticatedClient;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * On-demand endpoint for ledger reconciliation (PRD L8).
+ * Admin-only on-demand endpoint for ledger reconciliation (PRD L8).
  */
 @RestController
 @RequestMapping("/api/reconciliation")
 public class ReconciliationController {
-
-    private static final String DEFAULT_ACTOR = "reconciliation-api";
 
     private final ReconciliationService reconciliationService;
 
@@ -22,11 +24,12 @@ public class ReconciliationController {
     }
 
     @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ReconciliationReport> runReconciliation(
-        @RequestHeader(value = "X-Client-Id", required = false) String clientId,
+        @AuthenticationPrincipal Jwt jwt,
         @RequestHeader(value = "X-Request-Id", required = false) String requestId
     ) {
-        String actor = clientId != null ? clientId : DEFAULT_ACTOR;
-        return ResponseEntity.ok(reconciliationService.reconcile(actor, requestId));
+        AuthenticatedClient caller = AuthenticatedClient.from(jwt);
+        return ResponseEntity.ok(reconciliationService.reconcile(caller.clientId(), requestId));
     }
 }

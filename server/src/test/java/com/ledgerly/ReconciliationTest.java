@@ -10,7 +10,9 @@ import com.ledgerly.ledger.ReconciliationReport.UnbalancedTransaction;
 import com.ledgerly.ledger.ReconciliationScheduler;
 import com.ledgerly.ledger.ReconciliationSchedulerConfig;
 import com.ledgerly.ledger.TransactionResult;
+import com.ledgerly.support.TestAuthClient;
 import com.ledgerly.support.TestDatabaseGuard;
+import com.ledgerly.support.TestSecurityCredentials;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -81,14 +83,15 @@ class ReconciliationTest {
 
     @Test
     void cleanLedgerReportsNoDiscrepanciesAndAuditsRun() throws Exception {
-        AccountResult alice = createUsdWallet("recon-clean-a");
-        AccountResult bob = createUsdWallet("recon-clean-b");
-        fundAccount(alice.id(), 1_000L);
-        TransactionResult tx = transfer("recon-clean-a", alice.id(), bob.id(), 400L);
-        reverseTransaction("admin", tx.id());
+        String adminToken = adminToken();
+        AccountResult alice = createUsdWallet(adminToken, "recon-clean-a");
+        AccountResult bob = createUsdWallet(adminToken, "recon-clean-b");
+        fundAccount(adminToken, alice.id(), 1_000L);
+        TransactionResult tx = transfer(adminToken, alice.id(), bob.id(), 400L);
+        reverseTransaction(adminToken, tx.id());
 
         String reqId = "req-recon-" + UUID.randomUUID();
-        ReconciliationReport report = postReconciliation("auditor", reqId);
+        ReconciliationReport report = postReconciliation(adminToken, reqId);
 
         assertThat(report.clean()).isTrue();
         assertThat(report.accountsChecked()).isGreaterThanOrEqualTo(3);
@@ -103,7 +106,7 @@ class ReconciliationTest {
             SELECT COUNT(*)
               FROM audit_log
              WHERE action = 'RECONCILIATION_RUN'
-               AND actor = 'auditor'
+               AND actor = 'admin'
                AND request_id = ?
                AND details->>'clean' = 'true'
             """,
@@ -115,16 +118,17 @@ class ReconciliationTest {
 
     @Test
     void detectsEveryInjectedDiscrepancyWithoutAutoCorrectingAndRestores() throws Exception {
-        AccountResult walletA = createUsdWallet("recon-bad-a");
-        AccountResult walletB = createUsdWallet("recon-bad-b");
-        fundAccount(walletA.id(), 500L);
-        fundAccount(walletB.id(), 300L);
+        String adminToken = adminToken();
+        AccountResult walletA = createUsdWallet(adminToken, "recon-bad-a");
+        AccountResult walletB = createUsdWallet(adminToken, "recon-bad-b");
+        fundAccount(adminToken, walletA.id(), 500L);
+        fundAccount(adminToken, walletB.id(), 300L);
 
         // 1. Injected cached balance mismatch (500 -> 999)
         jdbcTemplate.update("UPDATE account_balances SET balance_minor = 999 WHERE account_id = ?", walletA.id());
         try {
             String reqId = "req-mismatch-" + UUID.randomUUID();
-            ReconciliationReport mismatchReport = postReconciliation("auditor", reqId);
+            ReconciliationReport mismatchReport = postReconciliation(adminToken, reqId);
 
             assertThat(mismatchReport.clean()).isFalse();
             assertThat(mismatchReport.balanceMismatches())
@@ -171,7 +175,7 @@ class ReconciliationTest {
                 assertThat(ps.executeUpdate()).isEqualTo(1);
             }
 
-            ReconciliationReport missingRowReport = postReconciliation("auditor", "req-missing-" + UUID.randomUUID());
+            ReconciliationReport missingRowReport = postReconciliation(adminToken, "req-missing-" + UUID.randomUUID());
             assertThat(missingRowReport.clean()).isFalse();
             assertThat(missingRowReport.missingBalanceRows())
                 .containsExactly(new MissingBalanceRow(walletB.id(), "USD", 300L));
@@ -235,7 +239,7 @@ class ReconciliationTest {
                 throw ex;
             }
 
-            ReconciliationReport unbalancedReport = postReconciliation("auditor", "req-unbal-" + UUID.randomUUID());
+            ReconciliationReport unbalancedReport = postReconciliation(adminToken, "req-unbal-" + UUID.randomUUID());
             assertThat(unbalancedReport.clean()).isFalse();
             assertThat(unbalancedReport.unbalancedTransactions())
                 .containsExactly(new UnbalancedTransaction(injectedTxId, 2L, 500L, 300L));
@@ -269,7 +273,7 @@ class ReconciliationTest {
         }
 
         // Verify restored ledger is completely clean again
-        ReconciliationReport restoredReport = postReconciliation("auditor", "req-restored-" + UUID.randomUUID());
+        ReconciliationReport restoredReport = postReconciliation(adminToken, "req-restored-" + UUID.randomUUID());
         assertThat(restoredReport.clean()).isTrue();
         assertThat(restoredReport.balanceMismatches()).isEmpty();
         assertThat(restoredReport.missingBalanceRows()).isEmpty();
@@ -278,12 +282,13 @@ class ReconciliationTest {
 
     @Test
     void repeatedReconciliationRunsDuringConcurrentTransfersReportZeroFalseMismatches() throws Exception {
+        String adminToken = adminToken();
         int walletCount = 4;
         List<AccountResult> wallets = new ArrayList<>(walletCount);
         for (int i = 0; i < walletCount; i++) {
-            AccountResult w = createUsdWallet("recon-conc-" + i);
+            AccountResult w = createUsdWallet(adminToken, "recon-conc-" + i);
             wallets.add(w);
-            fundAccount(w.id(), 10_000L);
+            fundAccount(adminToken, w.id(), 10_000L);
         }
 
         int transferThreads = 12;
@@ -325,7 +330,7 @@ class ReconciliationTest {
                         }
                         long amount = 100L + rng.nextInt(1_500);
                         HttpResponse<String> resp = postTransferHttp(
-                            deposit ? "admin" : "recon-conc",
+                            adminToken,
                             uniqueKey(),
                             source,
                             dest,
@@ -350,7 +355,7 @@ class ReconciliationTest {
                     start.await();
                     for (int i = 0; i < reconRunsPerThread; i++) {
                         ReconciliationReport report = postReconciliation(
-                            "recon-runner-" + worker,
+                            adminToken,
                             "req-conc-" + worker + "-" + i + "-" + UUID.randomUUID()
                         );
                         if (report.clean()
@@ -393,14 +398,18 @@ class ReconciliationTest {
         assertThat(auditAfter).isEqualTo(auditBefore + totalReconRuns);
     }
 
-    private ReconciliationReport postReconciliation(String actor, String requestId) throws Exception {
+    private String adminToken() throws Exception {
+        return TestAuthClient.loginForToken(
+            httpClient, objectMapper, port, "admin", TestSecurityCredentials.ADMIN_PASSWORD
+        );
+    }
+
+    private ReconciliationReport postReconciliation(String adminToken, String requestId) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/reconciliation"))
             .timeout(Duration.ofSeconds(30))
+            .header("Authorization", "Bearer " + adminToken)
             .POST(HttpRequest.BodyPublishers.noBody());
-        if (actor != null) {
-            builder.header("X-Client-Id", actor);
-        }
         if (requestId != null) {
             builder.header("X-Request-Id", requestId);
         }
@@ -409,14 +418,18 @@ class ReconciliationTest {
         return objectMapper.readValue(resp.body(), ReconciliationReport.class);
     }
 
-    private AccountResult createUsdWallet(String ownerClientId) throws Exception {
+    private AccountResult createUsdWallet(String adminToken, String ownerClientId) throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/accounts"))
             .timeout(Duration.ofSeconds(30))
             .header("Content-Type", "application/json")
-            .header("X-Client-Id", ownerClientId)
+            .header("Authorization", "Bearer " + adminToken)
             .POST(HttpRequest.BodyPublishers.ofString(
-                objectMapper.writeValueAsString(Map.of("accountType", AccountType.CUSTOMER_WALLET.name(), "currency", "USD"))
+                objectMapper.writeValueAsString(Map.of(
+                    "accountType", AccountType.CUSTOMER_WALLET.name(),
+                    "currency", "USD",
+                    "ownerClientId", ownerClientId
+                ))
             ))
             .build();
         HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
@@ -424,25 +437,25 @@ class ReconciliationTest {
         return objectMapper.readValue(resp.body(), AccountResult.class);
     }
 
-    private void fundAccount(long destinationAccountId, long amountMinor) throws Exception {
+    private void fundAccount(String adminToken, long destinationAccountId, long amountMinor) throws Exception {
         HttpResponse<String> resp = postTransferHttp(
-            "admin", uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, destinationAccountId, amountMinor, "seed"
+            adminToken, uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, destinationAccountId, amountMinor, "seed"
         );
         assertThat(resp.statusCode()).isEqualTo(201);
     }
 
-    private TransactionResult transfer(String clientId, long sourceId, long destId, long amountMinor) throws Exception {
-        HttpResponse<String> resp = postTransferHttp(clientId, uniqueKey(), sourceId, destId, amountMinor, "transfer");
+    private TransactionResult transfer(String adminToken, long sourceId, long destId, long amountMinor) throws Exception {
+        HttpResponse<String> resp = postTransferHttp(adminToken, uniqueKey(), sourceId, destId, amountMinor, "transfer");
         assertThat(resp.statusCode()).isEqualTo(201);
         return objectMapper.readValue(resp.body(), TransactionResult.class);
     }
 
-    private void reverseTransaction(String actor, long txId) throws Exception {
+    private void reverseTransaction(String adminToken, long txId) throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/transactions/" + txId + "/reverse"))
             .timeout(Duration.ofSeconds(30))
             .header("Content-Type", "application/json")
-            .header("X-Client-Id", actor)
+            .header("Authorization", "Bearer " + adminToken)
             .POST(HttpRequest.BodyPublishers.ofString("{\"memo\":\"reverse\"}"))
             .build();
         HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
@@ -450,7 +463,7 @@ class ReconciliationTest {
     }
 
     private HttpResponse<String> postTransferHttp(
-        String clientId,
+        String bearerToken,
         String idempotencyKey,
         long sourceAccountId,
         long destinationAccountId,
@@ -467,7 +480,7 @@ class ReconciliationTest {
             .uri(URI.create("http://localhost:" + port + "/api/transfers"))
             .timeout(Duration.ofSeconds(30))
             .header("Content-Type", "application/json")
-            .header("X-Client-Id", clientId)
+            .header("Authorization", "Bearer " + bearerToken)
             .header("Idempotency-Key", idempotencyKey)
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build();

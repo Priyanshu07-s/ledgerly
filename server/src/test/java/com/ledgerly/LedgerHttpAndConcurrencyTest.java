@@ -5,6 +5,10 @@ import com.ledgerly.ledger.AccountResult;
 import com.ledgerly.ledger.AccountType;
 import com.ledgerly.ledger.LedgerConstants;
 import com.ledgerly.ledger.TransactionResult;
+import com.ledgerly.security.UserRepository;
+import com.ledgerly.security.UserRole;
+import com.ledgerly.support.TestAuthClient;
+import com.ledgerly.support.TestSecurityCredentials;
 import com.zaxxer.hikari.HikariDataSource;
 import org.apache.coyote.UpgradeProtocol;
 import org.apache.coyote.http2.Http2Protocol;
@@ -18,6 +22,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.ObjectMapper;
 
@@ -75,6 +80,12 @@ class LedgerHttpAndConcurrencyTest {
     @Autowired
     private DataSource dataSource;
 
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
     private final HttpClient httpClient = HttpClient.newBuilder()
         .version(HttpClient.Version.HTTP_2)
         .connectTimeout(Duration.ofSeconds(10))
@@ -82,21 +93,25 @@ class LedgerHttpAndConcurrencyTest {
 
     @Test
     void httpApiValidatesHeadersAndErrorBodiesNeverExposeBalances() throws Exception {
-        AccountResult alice = createAccountHttp("http-alice", AccountType.CUSTOMER_WALLET, "USD");
-        AccountResult bob = createAccountHttp("http-bob", AccountType.CUSTOMER_WALLET, "USD");
+        String adminToken = adminToken();
+        String aliceToken = clientToken("http-alice-user", "http-alice");
+        String bobToken = clientToken("http-bob-user", "http-bob");
+
+        AccountResult alice = createAccountHttp(aliceToken, AccountType.CUSTOMER_WALLET, "USD");
+        AccountResult bob = createAccountHttp(bobToken, AccountType.CUSTOMER_WALLET, "USD");
         assertThat(alice.ownerClientId()).isEqualTo("http-alice");
 
-        // Missing X-Client-Id on account creation -> 400
-        HttpResponse<String> missingClientOnAccount = postJson(
+        // Missing Authorization on account creation -> 401
+        HttpResponse<String> unauthOnAccount = postJson(
             "/api/accounts",
             Map.of(),
             Map.of("accountType", "CUSTOMER_WALLET", "currency", "USD")
         );
-        assertThat(missingClientOnAccount.statusCode()).isEqualTo(400);
+        assertThat(unauthOnAccount.statusCode()).isEqualTo(401);
 
         // Fund alice with distinctive balance 777 so we can verify error bodies never leak it
         HttpResponse<String> fundResp = postTransferHttp(
-            "admin",
+            adminToken,
             uniqueKey(),
             LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID,
             alice.id(),
@@ -108,7 +123,7 @@ class LedgerHttpAndConcurrencyTest {
         // Missing Idempotency-Key -> 400
         HttpResponse<String> missingKey = postJson(
             "/api/transfers",
-            Map.of("X-Client-Id", "http-alice"),
+            bearerHeaders(aliceToken),
             Map.of("sourceAccountId", alice.id(), "destinationAccountId", bob.id(), "amountMinor", 10L)
         );
         assertThat(missingKey.statusCode()).isEqualTo(400);
@@ -120,17 +135,17 @@ class LedgerHttpAndConcurrencyTest {
             """.formatted(alice.id(), bob.id());
         HttpResponse<String> decimalResp = sendPostJson(
             "/api/transfers",
-            Map.of("X-Client-Id", "http-alice", "Idempotency-Key", uniqueKey()),
+            Map.of("Authorization", "Bearer " + aliceToken, "Idempotency-Key", uniqueKey()),
             decimalBody
         );
         assertThat(decimalResp.statusCode()).isEqualTo(400);
         assertThat(tableCount("transactions")).isEqualTo(txBeforeDecimal);
-        assertThat(getBalanceHttp(alice.id()).balanceMinor()).isEqualTo(777L);
-        assertThat(getBalanceHttp(bob.id()).balanceMinor()).isZero();
+        assertThat(getBalanceHttp(aliceToken, alice.id()).balanceMinor()).isEqualTo(777L);
+        assertThat(getBalanceHttp(bobToken, bob.id()).balanceMinor()).isZero();
 
         // Insufficient funds -> 422 and error body must not include balance (777)
         HttpResponse<String> insufficient = postTransferHttp(
-            "http-alice",
+            aliceToken,
             uniqueKey(),
             alice.id(),
             bob.id(),
@@ -143,47 +158,47 @@ class LedgerHttpAndConcurrencyTest {
 
         // Same Idempotency-Key with different body -> 422
         String key = uniqueKey();
-        HttpResponse<String> first = postTransferHttp("http-alice", key, alice.id(), bob.id(), 100L, "m1");
+        HttpResponse<String> first = postTransferHttp(aliceToken, key, alice.id(), bob.id(), 100L, "m1");
         assertThat(first.statusCode()).isEqualTo(201);
 
-        HttpResponse<String> mismatched = postTransferHttp("http-alice", key, alice.id(), bob.id(), 101L, "m1");
+        HttpResponse<String> mismatched = postTransferHttp(aliceToken, key, alice.id(), bob.id(), 101L, "m1");
         assertThat(mismatched.statusCode()).isEqualTo(422);
         assertThat(mismatched.body()).doesNotContain("677");
 
         // GET balance endpoint
-        AccountBalanceResult aliceBal = getBalanceHttp(alice.id());
+        AccountBalanceResult aliceBal = getBalanceHttp(aliceToken, alice.id());
         assertThat(aliceBal.balanceMinor()).isEqualTo(677L);
-        assertThat(getBalanceHttp(LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID).cachedVersion()).isNull();
+        assertThat(getBalanceHttp(adminToken, LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID).cachedVersion()).isNull();
 
-        // Reverse without X-Client-Id -> 400 and leaves transaction POSTED
+        // Reverse without Authorization -> 401 and leaves transaction POSTED
         TransactionResult posted = objectMapper.readValue(first.body(), TransactionResult.class);
-        HttpResponse<String> missingClientOnReverse = postJson(
+        HttpResponse<String> unauthOnReverse = postJson(
             "/api/transactions/" + posted.id() + "/reverse",
             Map.of(),
-            Map.of("memo", "missing client")
+            Map.of("memo", "unauthenticated")
         );
-        assertThat(missingClientOnReverse.statusCode()).isEqualTo(400);
-        assertThat(getBalanceHttp(alice.id()).balanceMinor()).isEqualTo(677L);
-        assertThat(getBalanceHttp(bob.id()).balanceMinor()).isEqualTo(100L);
+        assertThat(unauthOnReverse.statusCode()).isEqualTo(401);
+        assertThat(getBalanceHttp(aliceToken, alice.id()).balanceMinor()).isEqualTo(677L);
+        assertThat(getBalanceHttp(bobToken, bob.id()).balanceMinor()).isEqualTo(100L);
 
         // Reverse via HTTP -> 201, second reverse -> 409, missing tx -> 404
         HttpResponse<String> reversed = postJson(
             "/api/transactions/" + posted.id() + "/reverse",
-            Map.of("X-Client-Id", "admin"),
+            bearerHeaders(adminToken),
             Map.of("memo", "http reversal")
         );
         assertThat(reversed.statusCode()).isEqualTo(201);
 
         HttpResponse<String> secondReverse = postJson(
             "/api/transactions/" + posted.id() + "/reverse",
-            Map.of("X-Client-Id", "admin"),
+            bearerHeaders(adminToken),
             Map.of()
         );
         assertThat(secondReverse.statusCode()).isEqualTo(409);
 
         HttpResponse<String> missingTxReverse = postJson(
             "/api/transactions/999999/reverse",
-            Map.of("X-Client-Id", "admin"),
+            bearerHeaders(adminToken),
             Map.of()
         );
         assertThat(missingTxReverse.statusCode()).isEqualTo(404);
@@ -191,12 +206,16 @@ class LedgerHttpAndConcurrencyTest {
 
     @Test
     void concurrentThousandRetriesCreateOneTransactionAndIdenticalResponses() throws Exception {
-        AccountResult alice = createAccountHttp("retry-alice", AccountType.CUSTOMER_WALLET, "USD");
-        AccountResult bob = createAccountHttp("retry-bob", AccountType.CUSTOMER_WALLET, "USD");
+        String adminToken = adminToken();
+        String aliceToken = clientToken("retry-alice-user", "retry-alice");
+        String bobToken = clientToken("retry-bob-user", "retry-bob");
+
+        AccountResult alice = createAccountHttp(aliceToken, AccountType.CUSTOMER_WALLET, "USD");
+        AccountResult bob = createAccountHttp(bobToken, AccountType.CUSTOMER_WALLET, "USD");
         assertThat(postTransferHttp(
-            "admin", uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, alice.id(), 50_000L, "seed"
+            adminToken, uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, alice.id(), 50_000L, "seed"
         ).statusCode()).isEqualTo(201);
-        assertThat(getBalanceHttp(alice.id()).balanceMinor()).isEqualTo(50_000L);
+        assertThat(getBalanceHttp(aliceToken, alice.id()).balanceMinor()).isEqualTo(50_000L);
 
         long txBefore = tableCount("transactions");
         long entriesBefore = tableCount("journal_entries");
@@ -225,7 +244,7 @@ class LedgerHttpAndConcurrencyTest {
                     start.await();
                     HttpResponse<String> resp = sendPostJson(
                         "/api/transfers",
-                        Map.of("X-Client-Id", "retry-alice", "Idempotency-Key", key),
+                        Map.of("Authorization", "Bearer " + aliceToken, "Idempotency-Key", key),
                         bodyJson
                     );
                     assertThat(resp.statusCode()).isEqualTo(201);
@@ -253,16 +272,20 @@ class LedgerHttpAndConcurrencyTest {
         assertThat(tableCount("journal_entries")).isEqualTo(entriesBefore + 2);
         assertThat(tableCount("audit_log")).isEqualTo(auditBefore + 1);
         assertThat(tableCount("outbox_events")).isEqualTo(outboxBefore + 1);
-        assertThat(getBalanceHttp(alice.id()).balanceMinor()).isEqualTo(49_000L);
-        assertThat(getBalanceHttp(bob.id()).balanceMinor()).isEqualTo(1_000L);
+        assertThat(getBalanceHttp(aliceToken, alice.id()).balanceMinor()).isEqualTo(49_000L);
+        assertThat(getBalanceHttp(bobToken, bob.id()).balanceMinor()).isEqualTo(1_000L);
     }
 
     @Test
     void concurrentFiftyTransfersFromWalletHolding100SucceedsExactlyOnce() throws Exception {
-        AccountResult wallet = createAccountHttp("w100-owner", AccountType.CUSTOMER_WALLET, "USD");
-        AccountResult dest = createAccountHttp("w100-dest", AccountType.CUSTOMER_WALLET, "USD");
+        String adminToken = adminToken();
+        String ownerToken = clientToken("w100-owner-user", "w100-owner");
+        String destToken = clientToken("w100-dest-user", "w100-dest");
+
+        AccountResult wallet = createAccountHttp(ownerToken, AccountType.CUSTOMER_WALLET, "USD");
+        AccountResult dest = createAccountHttp(destToken, AccountType.CUSTOMER_WALLET, "USD");
         assertThat(postTransferHttp(
-            "admin", uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, wallet.id(), 100L, "seed 100"
+            adminToken, uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, wallet.id(), 100L, "seed 100"
         ).statusCode()).isEqualTo(201);
 
         int threadCount = 50;
@@ -279,7 +302,7 @@ class LedgerHttpAndConcurrencyTest {
                     ready.countDown();
                     start.await();
                     HttpResponse<String> resp = postTransferHttp(
-                        "w100-owner", uniqueKey, wallet.id(), dest.id(), 100L, "race-100"
+                        ownerToken, uniqueKey, wallet.id(), dest.id(), 100L, "race-100"
                     );
                     if (resp.statusCode() == 201) {
                         succeeded.incrementAndGet();
@@ -306,19 +329,23 @@ class LedgerHttpAndConcurrencyTest {
 
         assertThat(succeeded.get()).isEqualTo(1);
         assertThat(insufficientFunds.get()).isEqualTo(threadCount - 1);
-        assertThat(getBalanceHttp(wallet.id()).balanceMinor()).isZero();
-        assertThat(getBalanceHttp(dest.id()).balanceMinor()).isEqualTo(100L);
+        assertThat(getBalanceHttp(ownerToken, wallet.id()).balanceMinor()).isZero();
+        assertThat(getBalanceHttp(destToken, dest.id()).balanceMinor()).isEqualTo(100L);
     }
 
     @Test
     void concurrentReversalsOfOneTransactionSucceedsExactlyOnce() throws Exception {
-        AccountResult alice = createAccountHttp("rev-alice", AccountType.CUSTOMER_WALLET, "USD");
-        AccountResult bob = createAccountHttp("rev-bob", AccountType.CUSTOMER_WALLET, "USD");
+        String adminToken = adminToken();
+        String aliceToken = clientToken("rev-alice-user", "rev-alice");
+        String bobToken = clientToken("rev-bob-user", "rev-bob");
+
+        AccountResult alice = createAccountHttp(aliceToken, AccountType.CUSTOMER_WALLET, "USD");
+        AccountResult bob = createAccountHttp(bobToken, AccountType.CUSTOMER_WALLET, "USD");
         assertThat(postTransferHttp(
-            "admin", uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, alice.id(), 1_000L, "seed"
+            adminToken, uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, alice.id(), 1_000L, "seed"
         ).statusCode()).isEqualTo(201);
 
-        HttpResponse<String> txResp = postTransferHttp("rev-alice", uniqueKey(), alice.id(), bob.id(), 400L, "to-reverse");
+        HttpResponse<String> txResp = postTransferHttp(aliceToken, uniqueKey(), alice.id(), bob.id(), 400L, "to-reverse");
         assertThat(txResp.statusCode()).isEqualTo(201);
         TransactionResult tx = objectMapper.readValue(txResp.body(), TransactionResult.class);
 
@@ -336,7 +363,7 @@ class LedgerHttpAndConcurrencyTest {
                     start.await();
                     HttpResponse<String> resp = postJson(
                         "/api/transactions/" + tx.id() + "/reverse",
-                        Map.of("X-Client-Id", "admin"),
+                        bearerHeaders(adminToken),
                         Map.of("memo", "concurrent reverse")
                     );
                     if (resp.statusCode() == 201) {
@@ -363,19 +390,23 @@ class LedgerHttpAndConcurrencyTest {
 
         assertThat(succeeded.get()).isEqualTo(1);
         assertThat(conflict.get()).isEqualTo(threadCount - 1);
-        assertThat(getBalanceHttp(alice.id()).balanceMinor()).isEqualTo(1_000L);
-        assertThat(getBalanceHttp(bob.id()).balanceMinor()).isZero();
+        assertThat(getBalanceHttp(aliceToken, alice.id()).balanceMinor()).isEqualTo(1_000L);
+        assertThat(getBalanceHttp(bobToken, bob.id()).balanceMinor()).isZero();
     }
 
     @Test
     void opposingTransfersBetweenTwoAccountsProduceZeroDeadlocks() throws Exception {
-        AccountResult acctA = createAccountHttp("deadlock-a", AccountType.CUSTOMER_WALLET, "USD");
-        AccountResult acctB = createAccountHttp("deadlock-b", AccountType.CUSTOMER_WALLET, "USD");
+        String adminToken = adminToken();
+        String tokenA = clientToken("deadlock-a-user", "deadlock-a");
+        String tokenB = clientToken("deadlock-b-user", "deadlock-b");
+
+        AccountResult acctA = createAccountHttp(tokenA, AccountType.CUSTOMER_WALLET, "USD");
+        AccountResult acctB = createAccountHttp(tokenB, AccountType.CUSTOMER_WALLET, "USD");
         assertThat(postTransferHttp(
-            "admin", uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, acctA.id(), 100_000L, "seed A"
+            adminToken, uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, acctA.id(), 100_000L, "seed A"
         ).statusCode()).isEqualTo(201);
         assertThat(postTransferHttp(
-            "admin", uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, acctB.id(), 100_000L, "seed B"
+            adminToken, uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, acctB.id(), 100_000L, "seed B"
         ).statusCode()).isEqualTo(201);
 
         int threadCount = 20;
@@ -391,13 +422,13 @@ class LedgerHttpAndConcurrencyTest {
                 boolean forward = (t % 2 == 0);
                 long source = forward ? acctA.id() : acctB.id();
                 long dest = forward ? acctB.id() : acctA.id();
-                String client = forward ? "deadlock-a" : "deadlock-b";
+                String token = forward ? tokenA : tokenB;
                 futures.add(executor.submit(() -> {
                     ready.countDown();
                     start.await();
                     for (int i = 0; i < iterationsPerThread; i++) {
                         HttpResponse<String> resp = postTransferHttp(
-                            client, uniqueKey(), source, dest, 10L, "opposing"
+                            token, uniqueKey(), source, dest, 10L, "opposing"
                         );
                         if (resp.statusCode() == 201) {
                             succeeded.incrementAndGet();
@@ -424,19 +455,22 @@ class LedgerHttpAndConcurrencyTest {
 
         assertThat(failed.get()).isZero();
         assertThat(succeeded.get()).isEqualTo(total);
-        assertThat(getBalanceHttp(acctA.id()).balanceMinor()).isEqualTo(100_000L);
-        assertThat(getBalanceHttp(acctB.id()).balanceMinor()).isEqualTo(100_000L);
+        assertThat(getBalanceHttp(tokenA, acctA.id()).balanceMinor()).isEqualTo(100_000L);
+        assertThat(getBalanceHttp(tokenB, acctB.id()).balanceMinor()).isEqualTo(100_000L);
     }
 
     @Test
     void randomConcurrentTransfersIncludingDepositsPreserveAllInvariants() throws Exception {
+        String adminToken = adminToken();
+        String clientToken = clientToken("rand-client-user", "rand-client");
+
         int walletCount = 6;
         List<AccountResult> wallets = new ArrayList<>(walletCount);
         for (int i = 0; i < walletCount; i++) {
-            AccountResult w = createAccountHttp("rand-client-" + i, AccountType.CUSTOMER_WALLET, "USD");
+            AccountResult w = createAccountHttp(clientToken, AccountType.CUSTOMER_WALLET, "USD");
             wallets.add(w);
             assertThat(postTransferHttp(
-                "admin", uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, w.id(), 5_000L, "seed"
+                adminToken, uniqueKey(), LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID, w.id(), 5_000L, "seed"
             ).statusCode()).isEqualTo(201);
         }
 
@@ -466,9 +500,9 @@ class LedgerHttpAndConcurrencyTest {
                             dest = wallets.get((destIdx + 1) % walletCount).id();
                         }
                         long amount = 100L + rng.nextInt(2_000);
-                        String client = deposit ? "admin" : "rand-client";
+                        String token = deposit ? adminToken : clientToken;
                         HttpResponse<String> resp = postTransferHttp(
-                            client, uniqueKey(), source, dest, amount, "random"
+                            token, uniqueKey(), source, dest, amount, "random"
                         );
                         if (resp.statusCode() == 201) {
                             posted.incrementAndGet();
@@ -545,26 +579,44 @@ class LedgerHttpAndConcurrencyTest {
                 assertThat(cached).isNotNull();
                 assertThat(cached.longValue()).isEqualTo(recomputed.longValueExact());
             }
-            assertThat(getBalanceHttp(accountId).balanceMinor()).isEqualTo(recomputed.longValueExact());
+            assertThat(getBalanceHttp(adminToken, accountId).balanceMinor()).isEqualTo(recomputed.longValueExact());
         }
 
         assertThat(netLedgerSum).isEqualByComparingTo(BigDecimal.ZERO);
     }
 
-    private AccountResult createAccountHttp(String clientId, AccountType accountType, String currency) throws Exception {
+    private String adminToken() throws Exception {
+        return TestAuthClient.loginForToken(
+            httpClient, objectMapper, port, "admin", TestSecurityCredentials.ADMIN_PASSWORD
+        );
+    }
+
+    private String clientToken(String username, String clientId) throws Exception {
+        return TestAuthClient.registerAndLogin(
+            userRepository, passwordEncoder, httpClient, objectMapper, port,
+            username, clientId, UserRole.CLIENT, "pass-" + username
+        );
+    }
+
+    private Map<String, String> bearerHeaders(String token) {
+        return Map.of("Authorization", "Bearer " + token);
+    }
+
+    private AccountResult createAccountHttp(String bearerToken, AccountType accountType, String currency) throws Exception {
         HttpResponse<String> resp = postJson(
             "/api/accounts",
-            Map.of("X-Client-Id", clientId),
+            bearerHeaders(bearerToken),
             Map.of("accountType", accountType.name(), "currency", currency)
         );
         assertThat(resp.statusCode()).isEqualTo(201);
         return objectMapper.readValue(resp.body(), AccountResult.class);
     }
 
-    private AccountBalanceResult getBalanceHttp(long accountId) throws Exception {
+    private AccountBalanceResult getBalanceHttp(String bearerToken, long accountId) throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/accounts/" + accountId + "/balance"))
             .timeout(Duration.ofSeconds(30))
+            .header("Authorization", "Bearer " + bearerToken)
             .GET()
             .build();
         HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
@@ -573,7 +625,7 @@ class LedgerHttpAndConcurrencyTest {
     }
 
     private HttpResponse<String> postTransferHttp(
-        String clientId,
+        String bearerToken,
         String idempotencyKey,
         long sourceAccountId,
         long destinationAccountId,
@@ -582,7 +634,7 @@ class LedgerHttpAndConcurrencyTest {
     ) throws Exception {
         return postJson(
             "/api/transfers",
-            Map.of("X-Client-Id", clientId, "Idempotency-Key", idempotencyKey),
+            Map.of("Authorization", "Bearer " + bearerToken, "Idempotency-Key", idempotencyKey),
             Map.of(
                 "sourceAccountId", sourceAccountId,
                 "destinationAccountId", destinationAccountId,

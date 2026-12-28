@@ -1,9 +1,12 @@
 package com.ledgerly.ledger;
 
+import com.ledgerly.security.RequestSizeLimitFilter.RequestTooLargeException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
@@ -81,8 +84,33 @@ public class GlobalExceptionHandler {
             .body(ApiErrorResponse.of("VALIDATION_ERROR", details));
     }
 
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ApiErrorResponse> handleAuthentication(AuthenticationException ex) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+            .body(ApiErrorResponse.of("UNAUTHORIZED", "Authentication required"));
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ApiErrorResponse> handleAccessDenied(AccessDeniedException ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .body(ApiErrorResponse.of("FORBIDDEN", ex.getMessage()));
+    }
+
+    @ExceptionHandler(RequestTooLargeException.class)
+    public ResponseEntity<ApiErrorResponse> handleTooLarge(RequestTooLargeException ex) {
+        return ResponseEntity.status(HttpStatusCode.valueOf(413))
+            .body(ApiErrorResponse.of("PAYLOAD_TOO_LARGE", ex.getMessage()));
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiErrorResponse> handleUnreadableBody(HttpMessageNotReadableException ex) {
+        Throwable cause = ex.getCause();
+        while (cause != null) {
+            if (cause instanceof RequestTooLargeException tooLarge) {
+                return handleTooLarge(tooLarge);
+            }
+            cause = cause.getCause();
+        }
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
             .body(ApiErrorResponse.of("MALFORMED_REQUEST", "Malformed request body"));
     }
