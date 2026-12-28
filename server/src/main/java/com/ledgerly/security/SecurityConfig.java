@@ -1,6 +1,7 @@
 package com.ledgerly.security;
 
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -35,6 +36,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -47,6 +49,12 @@ import java.util.Map;
 @EnableMethodSecurity
 @EnableConfigurationProperties({JwtProperties.class, SecurityLimitsProperties.class, SeedUsersProperties.class})
 public class SecurityConfig {
+
+    @Bean
+    @ConditionalOnMissingBean
+    public Clock securityClock() {
+        return Clock.systemUTC();
+    }
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -93,7 +101,8 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(
         HttpSecurity http,
         SecurityLimitsProperties limitsProperties,
-        ObjectMapper objectMapper
+        ObjectMapper objectMapper,
+        Clock securityClock
     ) throws Exception {
         AuthenticationEntryPoint entryPoint = (request, response, authException) ->
             writeError(response, objectMapper, HttpServletResponse.SC_UNAUTHORIZED, "UNAUTHORIZED", "Authentication required");
@@ -104,7 +113,7 @@ public class SecurityConfig {
         RequestSizeLimitFilter requestSizeLimitFilter =
             new RequestSizeLimitFilter(limitsProperties.getMaxRequestBytes(), objectMapper);
         RateLimitFilter rateLimitFilter =
-            new RateLimitFilter(limitsProperties, objectMapper);
+            new RateLimitFilter(limitsProperties, objectMapper, securityClock);
 
         http
             .csrf(AbstractHttpConfigurer::disable)

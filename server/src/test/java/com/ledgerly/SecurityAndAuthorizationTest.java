@@ -15,7 +15,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
@@ -30,15 +33,20 @@ import tools.jackson.databind.ObjectMapper;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
+import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -52,8 +60,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class SecurityAndAuthorizationTest {
 
+    @TestConfiguration
+    static class FixedClockConfig {
+        @Bean
+        @Primary
+        MutableClock testRateLimitClock() {
+            return new MutableClock(Instant.parse("2026-12-28T10:00:00Z"));
+        }
+    }
+
     @LocalServerPort
     private int port;
+
+    @Autowired
+    private MutableClock rateLimitClock;
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -324,6 +344,18 @@ class SecurityAndAuthorizationTest {
         HttpResponse<String> rateLimitedTransfer = postTransfer(rlToken, uniqueKey(), src.id(), dst.id(), 10L);
         assertThat(rateLimitedTransfer.statusCode()).isEqualTo(429);
 
+        // Percent-encoded transfer path must not bypass rate limit
+        HttpResponse<String> encodedTransfer = postJson(
+            "/api/transfer%73",
+            Map.of("Authorization", "Bearer " + rlToken, "Idempotency-Key", uniqueKey()),
+            Map.of("sourceAccountId", src.id(), "destinationAccountId", dst.id(), "amountMinor", 10L)
+        );
+        assertThat(encodedTransfer.statusCode()).isEqualTo(429);
+
+        // Advancing clock to the next 1-minute window resets transfer rate limit
+        rateLimitClock.advance(Duration.ofMinutes(1));
+        assertThat(postTransfer(rlToken, uniqueKey(), src.id(), dst.id(), 10L).statusCode()).isEqualTo(201);
+
         // Request size limit is 4096 bytes -> oversized body returns 413 and changes nothing
         long txBeforeLarge = tableCount("transactions");
         String largeMemo = "x".repeat(5_000);
@@ -333,6 +365,26 @@ class SecurityAndAuthorizationTest {
             Map.of("sourceAccountId", src.id(), "destinationAccountId", dst.id(), "amountMinor", 10L, "memo", largeMemo)
         );
         assertThat(tooLarge.statusCode()).isEqualTo(413);
+        assertThat(tableCount("transactions")).isEqualTo(txBeforeLarge);
+
+        // Oversized chunked request with no Content-Length must also return 413 and change nothing
+        byte[] chunkedPayload = objectMapper.writeValueAsBytes(
+            Map.of("sourceAccountId", src.id(), "destinationAccountId", dst.id(), "amountMinor", 10L, "memo", largeMemo)
+        );
+        HttpClient http1Client = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
+        HttpRequest chunkedRequest = HttpRequest.newBuilder()
+            .uri(URI.create("http://localhost:" + port + "/api/transfers"))
+            .timeout(Duration.ofSeconds(30))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + adminToken)
+            .header("Idempotency-Key", uniqueKey())
+            .POST(HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(chunkedPayload)))
+            .build();
+        HttpResponse<String> chunkedResp = http1Client.send(chunkedRequest, HttpResponse.BodyHandlers.ofString());
+        assertThat(chunkedResp.statusCode()).isEqualTo(413);
         assertThat(tableCount("transactions")).isEqualTo(txBeforeLarge);
 
         // Login rate limit is 12/min -> repeated logins trigger 429
@@ -349,6 +401,50 @@ class SecurityAndAuthorizationTest {
             }
         }
         assertThat(login429Count).isEqualTo(1);
+
+        // Percent-encoded login path must not bypass rate limit
+        HttpResponse<String> encodedLogin = postJson(
+            "/api/auth/%6Cogin",
+            Map.of(),
+            Map.of("username", "admin", "password", TestSecurityCredentials.ADMIN_PASSWORD)
+        );
+        assertThat(encodedLogin.statusCode()).isEqualTo(429);
+
+        // Advancing clock to the next 1-minute window resets login rate limit
+        rateLimitClock.advance(Duration.ofMinutes(1));
+        HttpResponse<String> nextWindowLogin = postJson(
+            "/api/auth/login",
+            Map.of(),
+            Map.of("username", "admin", "password", TestSecurityCredentials.ADMIN_PASSWORD)
+        );
+        assertThat(nextWindowLogin.statusCode()).isEqualTo(200);
+    }
+
+    static final class MutableClock extends Clock {
+        private final AtomicReference<Instant> current;
+
+        MutableClock(Instant initial) {
+            this.current = new AtomicReference<>(initial);
+        }
+
+        void advance(Duration delta) {
+            current.updateAndGet(now -> now.plus(delta));
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return current.get();
+        }
     }
 
     private HttpResponse<String> get(String path, String bearerToken) throws Exception {

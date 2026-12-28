@@ -4,31 +4,45 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
-import java.time.Instant;
+import java.time.Clock;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Configurable per-minute rate limiter applied to {@code POST /api/auth/login}
- * and {@code POST /api/transfers}.
+ * and {@code POST /api/transfers} using Spring's PathPattern request matching.
  */
 public class RateLimitFilter extends OncePerRequestFilter {
 
+    private static final RequestMatcher LOGIN_MATCHER =
+        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/login");
+    private static final RequestMatcher TRANSFER_MATCHER =
+        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/transfers");
+
     private final SecurityLimitsProperties limitsProperties;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
     private final ConcurrentHashMap<String, WindowCounter> counters = new ConcurrentHashMap<>();
 
-    public RateLimitFilter(SecurityLimitsProperties limitsProperties, ObjectMapper objectMapper) {
+    public RateLimitFilter(
+        SecurityLimitsProperties limitsProperties,
+        ObjectMapper objectMapper,
+        Clock clock
+    ) {
         this.limitsProperties = limitsProperties;
         this.objectMapper = objectMapper;
+        this.clock = clock;
     }
 
     @Override
@@ -37,19 +51,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
         HttpServletResponse response,
         FilterChain filterChain
     ) throws ServletException, IOException {
-        if (!"POST".equalsIgnoreCase(request.getMethod())) {
-            filterChain.doFilter(request, response);
-            return;
-        }
-
-        String path = request.getRequestURI();
-        if ("/api/auth/login".equals(path)) {
+        if (LOGIN_MATCHER.matches(request)) {
             String key = "login:" + request.getRemoteAddr();
             if (!tryAcquire(key, limitsProperties.getRateLimit().getLoginPerMinute())) {
                 writeRateLimited(response);
                 return;
             }
-        } else if ("/api/transfers".equals(path)) {
+        } else if (TRANSFER_MATCHER.matches(request)) {
             String key = "transfer:" + resolveCallerKey(request);
             if (!tryAcquire(key, limitsProperties.getRateLimit().getTransferPerMinute())) {
                 writeRateLimited(response);
@@ -72,7 +80,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private boolean tryAcquire(String key, int limitPerMinute) {
-        long currentMinute = Instant.now().getEpochSecond() / 60L;
+        long currentMinute = clock.instant().getEpochSecond() / 60L;
         WindowCounter counter = counters.computeIfAbsent(key, ignored -> new WindowCounter(currentMinute));
         return counter.tryAcquire(currentMinute, limitPerMinute);
     }
@@ -84,7 +92,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         objectMapper.writeValue(response.getWriter(), Map.of(
             "code", "RATE_LIMITED",
             "message", "Rate limit exceeded",
-            "timestamp", Instant.now().toString()
+            "timestamp", clock.instant().toString()
         ));
     }
 

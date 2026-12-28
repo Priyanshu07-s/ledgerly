@@ -11,7 +11,10 @@ import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
 
@@ -40,12 +43,7 @@ public class RequestSizeLimitFilter extends OncePerRequestFilter {
             return;
         }
 
-        HttpServletRequest wrapped = new HttpServletRequestWrapper(request) {
-            @Override
-            public ServletInputStream getInputStream() throws IOException {
-                return new BoundedServletInputStream(super.getInputStream(), maxRequestBytes);
-            }
-        };
+        HttpServletRequest wrapped = new BoundedRequestWrapper(request, maxRequestBytes);
 
         try {
             filterChain.doFilter(wrapped, response);
@@ -69,6 +67,37 @@ public class RequestSizeLimitFilter extends OncePerRequestFilter {
     public static class RequestTooLargeException extends RuntimeException {
         public RequestTooLargeException() {
             super("Request body exceeds maximum allowed size");
+        }
+    }
+
+    private static final class BoundedRequestWrapper extends HttpServletRequestWrapper {
+        private final long maxBytes;
+        private BoundedServletInputStream cachedStream;
+        private BufferedReader cachedReader;
+
+        private BoundedRequestWrapper(HttpServletRequest request, long maxBytes) {
+            super(request);
+            this.maxBytes = maxBytes;
+        }
+
+        @Override
+        public ServletInputStream getInputStream() throws IOException {
+            if (cachedStream == null) {
+                cachedStream = new BoundedServletInputStream(super.getInputStream(), maxBytes);
+            }
+            return cachedStream;
+        }
+
+        @Override
+        public BufferedReader getReader() throws IOException {
+            if (cachedReader == null) {
+                String encoding = getCharacterEncoding();
+                cachedReader = new BufferedReader(new InputStreamReader(
+                    getInputStream(),
+                    encoding != null ? encoding : StandardCharsets.UTF_8.name()
+                ));
+            }
+            return cachedReader;
         }
     }
 

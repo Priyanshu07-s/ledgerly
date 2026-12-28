@@ -180,7 +180,7 @@
 
 # \- Spring Security with JWT; roles ADMIN, ANALYST, CLIENT; method-level authorization
 
-# \- Validation on every request; rate limiting on auth, transfers and chat; request size limits
+# \- Validation on every request; rate limiting on auth, transfers and chat; request size limits. Login rate limiting by client IP relies on `request.getRemoteAddr()` and requires trusted proxy / forwarded-header configuration (`server.forward-headers-strategy`) at deployment when running behind a reverse proxy or load balancer.
 
 # \- Secrets only in environment variables; none in the repository
 
