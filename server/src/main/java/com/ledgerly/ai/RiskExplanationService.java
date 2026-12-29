@@ -110,7 +110,14 @@ public class RiskExplanationService {
         }
 
         RiskExplanation explanation = response.getEntity();
-        validator.validate(explanation, promptBundle);
+        try {
+            validator.validate(explanation, promptBundle);
+        } catch (InvalidRiskExplanationException ex) {
+            if (ex.getCandidateExplanation() == null && explanation != null) {
+                throw new InvalidRiskExplanationException(ex.getMessage(), explanation, ex);
+            }
+            throw ex;
+        }
 
         String resolvedModel = resolveModelName(response.getResponse());
         return new ExplanationResult(explanation, resolvedModel);

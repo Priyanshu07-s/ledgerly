@@ -35,7 +35,7 @@ public class AiExplanationProperties {
     private int maxSchemaRetries = 2;
 
     @Min(0)
-    private long evalDelayMs = 2500L;
+    private long evalDelayMs = 16_000L;
 
     public boolean isEnabled() {
         return enabled;
