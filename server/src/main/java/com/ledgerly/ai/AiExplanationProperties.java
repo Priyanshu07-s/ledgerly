@@ -34,6 +34,9 @@ public class AiExplanationProperties {
     @Min(0)
     private int maxSchemaRetries = 2;
 
+    @Min(0)
+    private long evalDelayMs = 2500L;
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -104,5 +107,13 @@ public class AiExplanationProperties {
 
     public void setMaxSchemaRetries(int maxSchemaRetries) {
         this.maxSchemaRetries = maxSchemaRetries;
+    }
+
+    public long getEvalDelayMs() {
+        return evalDelayMs;
+    }
+
+    public void setEvalDelayMs(long evalDelayMs) {
+        this.evalDelayMs = evalDelayMs;
     }
 }

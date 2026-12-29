@@ -21,6 +21,8 @@
         <java.version>25</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <spring-ai.version>2.1.1</spring-ai.version>
+        <groups/>
+        <excludedGroups>llm-eval</excludedGroups>
     </properties>
 
     <dependencyManagement>
@@ -106,9 +108,20 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <excludedGroups>llm-eval</excludedGroups>
+                    <groups>${groups}</groups>
+                    <excludedGroups>${excludedGroups}</excludedGroups>
                 </configuration>
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>llm-eval</id>
+            <properties>
+                <groups>llm-eval</groups>
+                <excludedGroups/>
+            </properties>
+        </profile>
+    </profiles>
 </project>

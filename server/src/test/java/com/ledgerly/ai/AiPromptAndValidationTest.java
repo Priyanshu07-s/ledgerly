@@ -1,13 +1,19 @@
 package com.ledgerly.ai;
 
+import com.ledgerly.ai.LlmExplanationEvaluationTest.FailureCategory;
 import com.ledgerly.ai.RiskExplanation.ReasonCitation;
 import com.ledgerly.ai.RiskExplanationPromptBuilder.PromptBundle;
 import com.ledgerly.risk.HighRiskExplanationContext;
 import com.ledgerly.risk.RiskLevel;
 import com.ledgerly.risk.RiskSignals;
+import com.openai.errors.OpenAIIoException;
+import com.openai.errors.RateLimitException;
+import com.openai.core.http.Headers;
 import org.junit.jupiter.api.Test;
+import org.opentest4j.AssertionFailedError;
 
 import java.util.List;
+import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -125,6 +131,51 @@ class AiPromptAndValidationTest {
         assertThatThrownBy(() -> validator.validate(unprovidedNumberInSummary, bundle))
             .isInstanceOf(InvalidRiskExplanationException.class)
             .hasMessageContaining("unprovided number: 77");
+    }
+
+    @Test
+    void evalConfigValidationFailsOnMissingEnvOrBlankPropertyAndClassifiesFailuresSeparately() {
+        assertThatThrownBy(() -> LlmExplanationEvaluationTest.validateEvalConfiguration(
+            "https://api.example.com/v1", "key", "",
+            "https://api.example.com/v1", "key", "model"
+        ))
+            .isInstanceOf(AssertionFailedError.class)
+            .hasMessageContaining("LEDGERLY_LLM_MODEL");
+
+        assertThatThrownBy(() -> LlmExplanationEvaluationTest.validateEvalConfiguration(
+            "", "key", "model",
+            "", "key", "model"
+        ))
+            .isInstanceOf(AssertionFailedError.class)
+            .hasMessageContaining("LEDGERLY_LLM_BASE_URL");
+
+        assertThatThrownBy(() -> LlmExplanationEvaluationTest.validateEvalConfiguration(
+            "https://api.example.com/v1", "", "model",
+            "https://api.example.com/v1", "", "model"
+        ))
+            .isInstanceOf(AssertionFailedError.class)
+            .hasMessageContaining("LEDGERLY_LLM_API_KEY");
+
+        assertThatThrownBy(() -> LlmExplanationEvaluationTest.validateEvalConfiguration(
+            "https://api.example.com/v1", "key", "model",
+            "https://api.example.com/v1", "key", ""
+        ))
+            .isInstanceOf(AssertionFailedError.class)
+            .hasMessageContaining("spring.ai.openai.chat.model");
+
+        RateLimitException rateLimitEx = RateLimitException.builder()
+            .headers(Headers.builder().build())
+            .build();
+        assertThat(LlmExplanationEvaluationTest.classifyFailure(new RuntimeException(rateLimitEx)))
+            .isEqualTo(FailureCategory.RATE_LIMIT);
+
+        assertThat(LlmExplanationEvaluationTest.classifyFailure(new OpenAIIoException("connection reset")))
+            .isEqualTo(FailureCategory.NETWORK);
+        assertThat(LlmExplanationEvaluationTest.classifyFailure(new IllegalStateException(new TimeoutException("timed out"))))
+            .isEqualTo(FailureCategory.NETWORK);
+
+        assertThat(LlmExplanationEvaluationTest.classifyFailure(new InvalidRiskExplanationException("unprovided number: 99")))
+            .isEqualTo(FailureCategory.INVALID_OR_UNFAITHFUL);
     }
 
     private static HighRiskExplanationContext sampleContext(String memo) {

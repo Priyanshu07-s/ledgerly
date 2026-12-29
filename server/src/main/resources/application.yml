@@ -78,6 +78,7 @@ ledgerly:
       retry-delay-ms: ${LEDGERLY_LLM_RETRY_DELAY_MS:5000}
       lease-seconds: 60
       max-schema-retries: 2
+      eval-delay-ms: ${LEDGERLY_LLM_EVAL_DELAY_MS:2500}
   security:
     jwt:
       secret: ${LEDGERLY_JWT_SECRET:}
