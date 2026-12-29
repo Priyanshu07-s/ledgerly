@@ -10,9 +10,9 @@
 
 # 
 
-# DONE: Milestones 1 & 2 complete + docs/RESULTS.md + Security (V2 users table, BCrypt, HS256 JWT, ADMIN/ANALYST/CLIENT RBAC & ownership, freeze/unfreeze endpoints, login & transfer rate limiting, request size limits) + Milestone 3 Task A (V3 risk_assessments & review_items, deterministic R2/R3 scoring, async after-commit/retry-safe outbox consumer, review queue endpoints & audit, synthetic tuning & held-out rule checks).
+# DONE: Milestones 1 & 2 complete + docs/RESULTS.md + Security + Milestone 3 complete (R1-R7: V3 & V4 migrations, deterministic scoring, fixed-delay retry outbox + admin requeue, review queue, Spring AI 2.1.1 structured explanation with schema validation, faithfulness checks, untrusted memo delimiting, unavailable fallback, and opt-in 50-item eval).
 
-# NEXT: Milestone 3 Task B (Spring AI structured explanations, untrusted memo delimiting, prompt-injection tests) as instructed.
+# NEXT: Milestone 4 (Spring AI assistant with session memory, read-only tools, and confirmed action tools) as instructed.
 
 # OUT OF SCOPE (do not build, do not suggest): real payments, multi-currency, KYC, statements, microservices, Kafka, Redis, GraphQL, anything under "Stretch" in the PRD unless I say so.
 

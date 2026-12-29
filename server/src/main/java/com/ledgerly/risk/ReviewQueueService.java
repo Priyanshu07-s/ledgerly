@@ -39,6 +39,10 @@ public class ReviewQueueService {
                ra.risk_level AS risk_level,
                ra.reasons::text AS reasons_json,
                ra.signals::text AS signals_json,
+               ra.explanation_status AS explanation_status,
+               ra.explanation_model AS explanation_model,
+               ra.explanation::text AS explanation_json,
+               ra.explained_at AS explained_at,
                de.amount_minor AS amount_minor,
                sa.currency AS currency,
                de.account_id AS source_account_id,
@@ -205,6 +209,10 @@ public class ReviewQueueService {
     private ReviewItemResult mapRow(ResultSet rs) throws SQLException {
         List<String> reasons = objectMapper.readValue(rs.getString("reasons_json"), LIST_TYPE);
         Map<String, Object> signals = objectMapper.readValue(rs.getString("signals_json"), MAP_TYPE);
+        String explanationJson = rs.getString("explanation_json");
+        Map<String, Object> explanation = explanationJson == null ? null : objectMapper.readValue(explanationJson, MAP_TYPE);
+        OffsetDateTime explainedOd = rs.getObject("explained_at", OffsetDateTime.class);
+        Instant explainedAt = explainedOd == null ? null : explainedOd.toInstant();
         OffsetDateTime decidedOd = rs.getObject("decided_at", OffsetDateTime.class);
         Instant decidedAt = decidedOd == null ? null : decidedOd.toInstant();
         Instant createdAt = rs.getObject("created_at", OffsetDateTime.class).toInstant();
@@ -218,6 +226,10 @@ public class ReviewQueueService {
             RiskLevel.valueOf(rs.getString("risk_level")),
             reasons,
             signals,
+            ExplanationStatus.valueOf(rs.getString("explanation_status")),
+            rs.getString("explanation_model"),
+            explanation,
+            explainedAt,
             rs.getLong("amount_minor"),
             rs.getString("currency"),
             rs.getLong("source_account_id"),

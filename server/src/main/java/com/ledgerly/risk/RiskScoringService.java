@@ -1,6 +1,8 @@
 package com.ledgerly.risk;
 
 import com.ledgerly.ledger.ResourceNotFoundException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -8,6 +10,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -98,8 +101,11 @@ public class RiskScoringService {
 
     private static final String INSERT_ASSESSMENT_SQL =
         """
-        INSERT INTO risk_assessments (transaction_id, score, risk_level, signals, reasons, assessed_at)
-        VALUES (?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?)
+        INSERT INTO risk_assessments (
+            transaction_id, score, risk_level, signals, reasons,
+            explanation_status, explanation_next_retry_at, assessed_at
+        )
+        VALUES (?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, ?)
         ON CONFLICT (transaction_id) DO NOTHING
         RETURNING id, transaction_id, score, risk_level, signals::text AS signals_json, reasons::text AS reasons_json, assessed_at
         """;
@@ -121,15 +127,30 @@ public class RiskScoringService {
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
     private final RiskProperties properties;
+    private final ApplicationEventPublisher eventPublisher;
+    private final Clock clock;
+
+    @Autowired
+    public RiskScoringService(
+        JdbcTemplate jdbcTemplate,
+        ObjectMapper objectMapper,
+        RiskProperties properties,
+        ApplicationEventPublisher eventPublisher,
+        Clock clock
+    ) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.objectMapper = objectMapper;
+        this.properties = properties;
+        this.eventPublisher = eventPublisher;
+        this.clock = clock;
+    }
 
     public RiskScoringService(
         JdbcTemplate jdbcTemplate,
         ObjectMapper objectMapper,
         RiskProperties properties
     ) {
-        this.jdbcTemplate = jdbcTemplate;
-        this.objectMapper = objectMapper;
-        this.properties = properties;
+        this(jdbcTemplate, objectMapper, properties, null, Clock.systemUTC());
     }
 
     @Transactional
@@ -148,7 +169,14 @@ public class RiskScoringService {
 
         String signalsJson = objectMapper.writeValueAsString(evaluation.signals().toMap());
         String reasonsJson = objectMapper.writeValueAsString(evaluation.reasons());
-        Instant now = Instant.now();
+        Instant now = clock.instant();
+        boolean isHighRiskTransfer = evaluation.riskLevel() == RiskLevel.HIGH
+            && context.reversesId() == null
+            && !"REVERSAL".equals(context.transactionStatus());
+        String initialExplanationStatus = isHighRiskTransfer
+            ? ExplanationStatus.PENDING.name()
+            : ExplanationStatus.NOT_REQUIRED.name();
+        Timestamp retryAtTs = isHighRiskTransfer ? Timestamp.from(now) : null;
 
         List<RiskAssessmentResult> inserted = jdbcTemplate.query(
             INSERT_ASSESSMENT_SQL,
@@ -158,6 +186,8 @@ public class RiskScoringService {
             evaluation.riskLevel().name(),
             signalsJson,
             reasonsJson,
+            initialExplanationStatus,
+            retryAtTs,
             Timestamp.from(now)
         );
 
@@ -174,10 +204,11 @@ public class RiskScoringService {
         }
 
         RiskAssessmentResult result = inserted.getFirst();
-        if (result.riskLevel() == RiskLevel.HIGH
-            && context.reversesId() == null
-            && !"REVERSAL".equals(context.transactionStatus())) {
+        if (isHighRiskTransfer) {
             jdbcTemplate.update(INSERT_REVIEW_ITEM_SQL, result.transactionId(), result.id());
+            if (eventPublisher != null) {
+                eventPublisher.publishEvent(new HighRiskAssessmentCreated(result.id(), result.transactionId()));
+            }
         }
         return result;
     }

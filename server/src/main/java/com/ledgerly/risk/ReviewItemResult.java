@@ -5,7 +5,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * API representation of a flagged HIGH-risk review queue item joined with its risk assessment and transaction metadata.
+ * API representation of a flagged HIGH-risk review queue item joined with its risk assessment,
+ * AI explanation state, and transaction metadata.
  */
 public record ReviewItemResult(
     long id,
@@ -16,6 +17,10 @@ public record ReviewItemResult(
     RiskLevel riskLevel,
     List<String> reasons,
     Map<String, Object> signals,
+    ExplanationStatus explanationStatus,
+    String explanationModel,
+    Map<String, Object> explanation,
+    Instant explainedAt,
     long amountMinor,
     String currency,
     long sourceAccountId,

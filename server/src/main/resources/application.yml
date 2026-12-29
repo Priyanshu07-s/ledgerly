@@ -1,6 +1,15 @@
 spring:
   application:
     name: ledgerly
+  ai:
+    openai:
+      base-url: ${LEDGERLY_LLM_BASE_URL:}
+      api-key: ${LEDGERLY_LLM_API_KEY:}
+      timeout: ${LEDGERLY_LLM_TIMEOUT:15s}
+      max-retries: ${LEDGERLY_LLM_MAX_RETRIES:1}
+      chat:
+        model: ${LEDGERLY_LLM_MODEL:}
+        temperature: 0.1
   servlet:
     multipart:
       max-file-size: 64KB
@@ -58,6 +67,17 @@ ledgerly:
       max-attempts: 5
       retry-delay-ms: 5000
       lease-seconds: 60
+  ai:
+    explanation:
+      enabled: true
+      async-enabled: true
+      schedule-enabled: true
+      poll-interval-ms: 2000
+      timeout-ms: ${LEDGERLY_LLM_TIMEOUT_MS:15000}
+      max-attempts: ${LEDGERLY_LLM_MAX_EXPLANATION_ATTEMPTS:2}
+      retry-delay-ms: ${LEDGERLY_LLM_RETRY_DELAY_MS:5000}
+      lease-seconds: 60
+      max-schema-retries: 2
   security:
     jwt:
       secret: ${LEDGERLY_JWT_SECRET:}

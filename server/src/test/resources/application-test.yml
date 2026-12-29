@@ -25,6 +25,10 @@ ledgerly:
     outbox:
       schedule-enabled: false
       async-enabled: false
+  ai:
+    explanation:
+      schedule-enabled: false
+      async-enabled: false
   security:
     rate-limit:
       login-per-minute: 10000
