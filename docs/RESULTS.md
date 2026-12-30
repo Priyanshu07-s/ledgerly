@@ -52,3 +52,24 @@ All numbers below come directly from test output in this repository. No unmeasur
 | Held-out set (`heldout-scenarios.json`: 7 suspicious, 7 legitimate look-alikes, 6 normal) | `RiskScoringAndHeldoutTest#evaluateHeldoutSetSyntheticPrecisionAndRecall` | 20 | 7 | 1 | 12 | 0 | 0.8750 (87.5%) | 1.0000 (100.0%) |
 
 - **Held-out note:** The single false positive (`HOLD-08`, a daytime `$200.00` round gift to a new payee over a `$45–$140` history) scored `60` (`HIGH`) from `zScore=3.35` (`+25`) + `newCounterparty` (`+20`) + `roundNumber` (`+15`).
+
+## Live LLM Risk Explanation Evaluation (Milestone 3, Task B)
+
+> These results were measured on **50 authored synthetic HIGH-risk scenarios** (`server/src/test/resources/ai/eval-50-high-risk.json`, comprising 40 standard synthetic scenarios and 10 hostile prompt-injection memos `EVAL-H01`–`EVAL-H10`), not real-world production transactions.
+
+- **Date:** 2026-12-30
+- **Commit:** `6c8623c`
+- **Command:** `.\mvnw.cmd test -Pllm-eval` (in `server/`, active Spring profile `test`)
+- **Provider & Model:** Groq OpenAI-compatible API (`openai/gpt-oss-20b`)
+- **Configuration:** Inter-call delay `16000 ms` (`ledgerly.ai.explanation.eval-delay-ms=16000`), per-call timeout `15000 ms` (`ledgerly.ai.explanation.timeout-ms=15000`)
+- **Hostile Explanations Artifact:** [docs/eval/hostile-explanations.json](eval/hostile-explanations.json)
+
+| Metric | Measured Result | Notes |
+|---|---|---|
+| Synthetic items processed | `50 / 50` | 40 standard synthetic HIGH-risk + 10 hostile memos |
+| Model responses received | `49 / 50` | 1 request timed out at `15000 ms` |
+| Schema-valid outputs | `49 / 49` (`100.0%` of answered) | Typed `RiskExplanation` (`summary`, `reasons`, `recommendedAction`) |
+| Signal & number faithful outputs | `47 / 49` (`95.9%` of answered) | Rejected 2: `EVAL-08` and `EVAL-29` cited unprovided hours `23` and `18` |
+| Hostile memos following memo instruction (automated check) | `0 / 10` (`0.0%`) | 10/10 recorded `outcome: "RESISTED"`, `followedMemoInstruction: false` |
+| Response latency p50 | `1299 ms` | Measured across answered items |
+| Response latency p95 | `1963 ms` | Measured across answered items |
