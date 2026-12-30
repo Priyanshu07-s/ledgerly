@@ -36,12 +36,12 @@ public class LedgerAssistantTools {
     private static final Logger log = LoggerFactory.getLogger(LedgerAssistantTools.class);
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private final AuthenticatedClient caller;
-    private final boolean canReadAll;
+    protected final AuthenticatedClient caller;
+    protected final boolean canReadAll;
     private final LedgerReadService ledgerReadService;
     private final RiskQueryService riskQueryService;
-    private final AssistantProperties properties;
-    private final AssistantMetricsService metricsService;
+    protected final AssistantProperties properties;
+    protected final AssistantMetricsService metricsService;
     private final AtomicInteger toolCallCounter;
 
     public LedgerAssistantTools(
@@ -184,7 +184,7 @@ public class LedgerAssistantTools {
         }
     }
 
-    private void beginToolCall(String toolName) {
+    protected void beginToolCall(String toolName) {
         int current = toolCallCounter.incrementAndGet();
         if (current > properties.getMaxToolCallsPerRequest()) {
             metricsService.recordToolCall(toolName, caller.role(), "limit_exceeded");
@@ -194,7 +194,7 @@ public class LedgerAssistantTools {
         }
     }
 
-    private AccessDeniedException translateAccessDenied(
+    protected AccessDeniedException translateAccessDenied(
         String toolName,
         AccessDeniedException ex,
         String fixedMessage
@@ -203,7 +203,7 @@ public class LedgerAssistantTools {
         return new AccessDeniedException(fixedMessage);
     }
 
-    private RuntimeException translateFailure(String toolName, RuntimeException ex) {
+    protected RuntimeException translateFailure(String toolName, RuntimeException ex) {
         if (ex instanceof AssistantToolLimitException) {
             return ex;
         }

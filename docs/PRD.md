@@ -148,7 +148,7 @@
 
 # | A3 | Read-only tools: `getBalance`, `searchTransactions`, `getRiskAssessment`, `listFlagged`; arguments validated, results scoped to the caller's permissions (`CLIENT` sees only its own balances and transactions, and receives no risk score, reasons, signals, explanation, or review queue through any assistant tool) |
 
-# | A4 | Action tools: `freezeAccount`, `reverseTransaction`. They require \*\*explicit human confirmation\*\* (Spring AI tool-call confirmation), Admin role, and go through the same service layer, idempotency and audit as manual actions |
+# | A4 | Action tools: `freezeAccount`, `reverseTransaction`. Registered **only for ADMIN requests**. Calling either tool never mutates ledger state and only persists an immutable, expiring `PENDING` proposal bound to that single admin and session (`assistant_action_proposals`). Execution happens solely through a separate authenticated `POST /api/assistant/proposals/{id}/confirm` endpoint (with `POST /reject` for single-use cancellation) that the model cannot call — overriding Spring AI 2.1.1's in-loop `ToolCallConfirmationPolicy` / `ToolCallDecisions` resume path because chat text (e.g. `"yes, confirm"`) or model callbacks must never trigger execution directly. Confirm rechecks role and live account/transaction state under lock, runs through `LedgerService` (`freezeAccount` / `reverseTransaction`), and audits proposal, confirmation/rejection, expiry, and result in `audit_log` |
 
 # | A5 | The model never receives secrets or data the caller cannot see (`CLIENT` is blocked from all risk assessment and review queue data) |
 

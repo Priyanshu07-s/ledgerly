@@ -438,8 +438,24 @@ class AssistantIntegrationTest {
             httpClient, objectMapper, port, "admin", TestSecurityCredentials.ADMIN_PASSWORD
         );
 
-        // Verify ONLY the 4 read-only tools exist, zero action tools exist, and no clientId/role params exist on schemas
-        var dummyTools = new LedgerAssistantTools(
+        // Verify ONLY the 4 read-only tools exist for non-admins, and 6 tools (4 read + 2 proposal-only actions) exist for ADMIN
+        var readTools = new LedgerAssistantTools(
+            new com.ledgerly.security.AuthenticatedClient("alice", "alice", UserRole.CLIENT),
+            applicationContext.getBean(com.ledgerly.ledger.LedgerReadService.class),
+            applicationContext.getBean(com.ledgerly.risk.RiskQueryService.class),
+            applicationContext.getBean(AssistantProperties.class),
+            applicationContext.getBean(AssistantMetricsService.class),
+            new AtomicInteger()
+        );
+        ToolCallback[] nonAdminCallbacks = ToolCallbacks.from(readTools);
+        List<String> nonAdminToolNames = java.util.Arrays.stream(nonAdminCallbacks)
+            .map(cb -> cb.getToolDefinition().name())
+            .toList();
+        assertThat(nonAdminToolNames).containsExactlyInAnyOrder(
+            "getBalance", "searchTransactions", "getRiskAssessment", "listFlagged"
+        );
+
+        var adminReadTools = new LedgerAssistantTools(
             new com.ledgerly.security.AuthenticatedClient("admin", "admin", UserRole.ADMIN),
             applicationContext.getBean(com.ledgerly.ledger.LedgerReadService.class),
             applicationContext.getBean(com.ledgerly.risk.RiskQueryService.class),
@@ -447,16 +463,29 @@ class AssistantIntegrationTest {
             applicationContext.getBean(AssistantMetricsService.class),
             new AtomicInteger()
         );
-        ToolCallback[] callbacks = ToolCallbacks.from(dummyTools);
+        var adminActionTools = new AdminActionTools(
+            new com.ledgerly.security.AuthenticatedClient("admin", "admin", UserRole.ADMIN),
+            "test-session-schema",
+            applicationContext.getBean(com.ledgerly.ledger.ActionProposalService.class),
+            applicationContext.getBean(AssistantProperties.class),
+            applicationContext.getBean(AssistantMetricsService.class),
+            adminReadTools,
+            null
+        );
+        ToolCallback[] callbacks = ToolCallbacks.from(adminReadTools, adminActionTools);
         List<String> toolNames = java.util.Arrays.stream(callbacks)
             .map(cb -> cb.getToolDefinition().name())
             .toList();
         assertThat(toolNames).containsExactlyInAnyOrder(
-            "getBalance", "searchTransactions", "getRiskAssessment", "listFlagged"
+            "getBalance", "searchTransactions", "getRiskAssessment", "listFlagged",
+            "freezeAccount", "reverseTransaction"
         );
         for (ToolCallback cb : callbacks) {
             String schema = cb.getToolDefinition().inputSchema();
-            assertThat(schema).doesNotContain("clientId").doesNotContain("role");
+            assertThat(schema)
+                .doesNotContain("clientId")
+                .doesNotContain("role")
+                .doesNotContain("sessionId");
         }
         assertThat(applicationContext.getBeansOfType(ToolCallback.class)).isEmpty();
         assertThat(applicationContext.getBeansOfType(ToolCallbackProvider.class)).isEmpty();

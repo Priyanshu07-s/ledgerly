@@ -60,6 +60,18 @@ public class GlobalExceptionHandler {
             .body(ApiErrorResponse.of("ALREADY_REVERSED", ex.getMessage()));
     }
 
+    @ExceptionHandler(ActionProposalConflictException.class)
+    public ResponseEntity<ApiErrorResponse> handleProposalConflict(ActionProposalConflictException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(ApiErrorResponse.of(ex.getCode(), ex.getMessage()));
+    }
+
+    @ExceptionHandler(ActionProposalExpiredException.class)
+    public ResponseEntity<ApiErrorResponse> handleProposalExpired(ActionProposalExpiredException ex) {
+        return ResponseEntity.status(HttpStatus.GONE)
+            .body(ApiErrorResponse.of("PROPOSAL_EXPIRED", ex.getMessage()));
+    }
+
     @ExceptionHandler(InvalidLedgerRequestException.class)
     public ResponseEntity<ApiErrorResponse> handleInvalidRequest(InvalidLedgerRequestException ex) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
