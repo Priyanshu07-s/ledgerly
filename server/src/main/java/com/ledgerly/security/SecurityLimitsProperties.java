@@ -30,6 +30,7 @@ public class SecurityLimitsProperties {
     public static class RateLimit {
         private int loginPerMinute = 10;
         private int transferPerMinute = 60;
+        private int chatPerMinute = 20;
 
         public int getLoginPerMinute() {
             return loginPerMinute;
@@ -45,6 +46,14 @@ public class SecurityLimitsProperties {
 
         public void setTransferPerMinute(int transferPerMinute) {
             this.transferPerMinute = transferPerMinute;
+        }
+
+        public int getChatPerMinute() {
+            return chatPerMinute;
+        }
+
+        public void setChatPerMinute(int chatPerMinute) {
+            this.chatPerMinute = chatPerMinute;
         }
     }
 }

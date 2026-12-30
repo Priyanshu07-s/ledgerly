@@ -29,6 +29,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/auth/login");
     private static final RequestMatcher TRANSFER_MATCHER =
         PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/transfers");
+    private static final RequestMatcher CHAT_MATCHER =
+        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/assistant/chat");
 
     private final SecurityLimitsProperties limitsProperties;
     private final ObjectMapper objectMapper;
@@ -60,6 +62,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
         } else if (TRANSFER_MATCHER.matches(request)) {
             String key = "transfer:" + resolveCallerKey(request);
             if (!tryAcquire(key, limitsProperties.getRateLimit().getTransferPerMinute())) {
+                writeRateLimited(response);
+                return;
+            }
+        } else if (CHAT_MATCHER.matches(request)) {
+            String key = "chat:" + resolveCallerKey(request);
+            if (!tryAcquire(key, limitsProperties.getRateLimit().getChatPerMinute())) {
                 writeRateLimited(response);
                 return;
             }

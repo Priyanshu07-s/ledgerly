@@ -131,6 +131,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/reviews/*/approve", "/api/reviews/*/reject").hasAnyRole("ADMIN", "ANALYST")
                 .requestMatchers(HttpMethod.GET, "/api/outbox/failed").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/outbox/*/requeue").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/assistant/chat").hasAnyRole("ADMIN", "ANALYST", "CLIENT")
+                .requestMatchers(HttpMethod.GET, "/api/assistant/sessions", "/api/assistant/sessions/**").hasAnyRole("ADMIN", "ANALYST", "CLIENT")
                 .anyRequest().authenticated()
             )
             .exceptionHandling(ex -> ex

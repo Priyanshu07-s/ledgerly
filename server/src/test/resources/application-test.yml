@@ -33,4 +33,5 @@ ledgerly:
     rate-limit:
       login-per-minute: 10000
       transfer-per-minute: 100000
+      chat-per-minute: 10000
     max-request-bytes: 65536

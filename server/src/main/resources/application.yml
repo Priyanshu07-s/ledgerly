@@ -10,6 +10,18 @@ spring:
       chat:
         model: ${LEDGERLY_LLM_MODEL:}
         temperature: 0.1
+    session:
+      allow-system-messages: false
+      time-to-live: 7d
+      repository:
+        jdbc:
+          initialize-schema: never
+    tools:
+      limits:
+        max-total-tool-calls: ${LEDGERLY_ASSISTANT_MAX_TOOL_CALLS:8}
+        max-calls-per-tool-default: ${LEDGERLY_ASSISTANT_MAX_CALLS_PER_TOOL:5}
+        on-limit-exceeded: throw
+      throw-exception-on-error: false
   servlet:
     multipart:
       max-file-size: 64KB
@@ -79,6 +91,13 @@ ledgerly:
       lease-seconds: 60
       max-schema-retries: 2
       eval-delay-ms: ${LEDGERLY_LLM_EVAL_DELAY_MS:16000}
+    assistant:
+      max-history-turns: ${LEDGERLY_ASSISTANT_MAX_HISTORY_TURNS:6}
+      max-history-events: ${LEDGERLY_ASSISTANT_MAX_HISTORY_EVENTS:30}
+      max-tool-calls-per-request: ${LEDGERLY_ASSISTANT_MAX_TOOL_CALLS:8}
+      max-result-size: ${LEDGERLY_ASSISTANT_MAX_RESULTS:20}
+      timeout-ms: ${LEDGERLY_ASSISTANT_TIMEOUT_MS:30000}
+      eval-delay-ms: ${LEDGERLY_ASSISTANT_EVAL_DELAY_MS:16000}
   security:
     jwt:
       secret: ${LEDGERLY_JWT_SECRET:}
@@ -90,6 +109,7 @@ ledgerly:
     rate-limit:
       login-per-minute: ${LEDGERLY_RATE_LIMIT_LOGIN_PER_MINUTE:10}
       transfer-per-minute: ${LEDGERLY_RATE_LIMIT_TRANSFER_PER_MINUTE:60}
+      chat-per-minute: ${LEDGERLY_RATE_LIMIT_CHAT_PER_MINUTE:20}
     max-request-bytes: ${LEDGERLY_MAX_REQUEST_BYTES:65536}
 server:
   tomcat:
