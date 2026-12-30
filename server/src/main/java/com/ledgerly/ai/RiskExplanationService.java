@@ -75,20 +75,20 @@ public class RiskExplanationService {
         PromptBundle promptBundle = promptBuilder.build(context);
         ChatClient chatClient = ChatClient.builder(chatModel).build();
 
-        CompletableFuture<ResponseEntity<ChatResponse, RiskExplanation>> future = CompletableFuture.supplyAsync(
+        CompletableFuture<ResponseEntity<ChatResponse, ModelRiskExplanation>> future = CompletableFuture.supplyAsync(
             () -> chatClient.prompt()
                 .system(promptBundle.systemPrompt())
                 .user(promptBundle.userPrompt())
                 .advisors(StructuredOutputValidationAdvisor.builder()
-                    .outputType(RiskExplanation.class)
+                    .outputType(ModelRiskExplanation.class)
                     .maxRepeatAttempts(properties.getMaxSchemaRetries())
                     .build())
                 .call()
-                .responseEntity(RiskExplanation.class),
+                .responseEntity(ModelRiskExplanation.class),
             llmCallExecutor
         );
 
-        ResponseEntity<ChatResponse, RiskExplanation> response;
+        ResponseEntity<ChatResponse, ModelRiskExplanation> response;
         try {
             response = future.get(properties.getTimeoutMs(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException ex) {
@@ -109,18 +109,22 @@ public class RiskExplanationService {
             throw new IllegalStateException("LLM explanation failed: " + ex.getMessage(), cause);
         }
 
-        RiskExplanation explanation = response.getEntity();
+        ModelRiskExplanation draft = response.getEntity();
+        RiskExplanation assembled = draft == null
+            ? null
+            : new RiskExplanation(draft.summary(), promptBundle.deterministicReasons(), draft.recommendedAction());
         try {
-            validator.validate(explanation, promptBundle);
+            validator.validate(draft, promptBundle);
+            validator.validate(assembled, promptBundle);
         } catch (InvalidRiskExplanationException ex) {
-            if (ex.getCandidateExplanation() == null && explanation != null) {
-                throw new InvalidRiskExplanationException(ex.getMessage(), explanation, ex);
+            if (ex.getCandidateExplanation() == null && assembled != null) {
+                throw new InvalidRiskExplanationException(ex.getMessage(), assembled, ex);
             }
             throw ex;
         }
 
         String resolvedModel = resolveModelName(response.getResponse());
-        return new ExplanationResult(explanation, resolvedModel);
+        return new ExplanationResult(assembled, resolvedModel);
     }
 
     private boolean isMockChatModel() {

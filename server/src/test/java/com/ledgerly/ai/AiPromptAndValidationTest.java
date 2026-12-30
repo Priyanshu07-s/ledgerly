@@ -138,6 +138,114 @@ class AiPromptAndValidationTest {
         assertThatThrownBy(() -> validator.validate(unprovidedNumberInSummary, bundle))
             .isInstanceOf(InvalidRiskExplanationException.class)
             .hasMessageContaining("unprovided number: 77");
+
+        // ModelRiskExplanation (model writes only summary + recommendedAction) enforces signal & number checks on summary
+        assertThatThrownBy(() -> validator.validate(
+            new ModelRiskExplanation("Flagged by SIG_FAKE_SIGNAL.", "REVIEW_AND_VERIFY"),
+            bundle
+        ))
+            .isInstanceOf(InvalidRiskExplanationException.class)
+            .hasMessageContaining("SIG_FAKE_SIGNAL");
+
+        assertThatThrownBy(() -> validator.validate(
+            new ModelRiskExplanation("Flagged by SIG_UNUSUAL_HOUR.", "REVIEW_AND_VERIFY"),
+            bundle
+        ))
+            .isInstanceOf(InvalidRiskExplanationException.class)
+            .hasMessageContaining("SIG_UNUSUAL_HOUR");
+
+        assertThatThrownBy(() -> validator.validate(
+            new ModelRiskExplanation("Transfer after 77 prior transfers.", "REVIEW_AND_VERIFY"),
+            bundle
+        ))
+            .isInstanceOf(InvalidRiskExplanationException.class)
+            .hasMessageContaining("unprovided number: 77");
+
+        validator.validate(
+            new ModelRiskExplanation("Transfer 701 scored 85 on SIG_VELOCITY and SIG_AMOUNT_ZSCORE.", "HOLD_AND_INVESTIGATE"),
+            bundle
+        );
+    }
+
+    @Test
+    void deterministicPlainLanguageFactsCoverEachTriggeredSignalAndBoundaryValues() {
+        // Boundary: velocity == threshold (4 of 4) uses "reached the threshold", while > threshold uses "exceeded the threshold"
+        RiskSignals velocityAtThreshold = new RiskSignals(
+            10L, 20L, 10_000L, false,
+            4, 15, true,
+            1, 4_000.0, 500.0, 3.0, true,
+            true, true, true, 0, "UTC"
+        );
+        HighRiskExplanationContext boundaryContext = new HighRiskExplanationContext(
+            501L, 601L, 100, RiskLevel.HIGH, velocityAtThreshold.toMap(),
+            List.of("Deterministic"), "USD", 10_000L, "boundary check",
+            1, 15, 4, 3.0, 10_000L, 0, 6
+        );
+        PromptBundle boundaryBundle = promptBuilder.build(boundaryContext);
+        List<ReasonCitation> boundaryReasons = boundaryBundle.deterministicReasons();
+        assertThat(boundaryReasons).hasSize(5);
+
+        assertThat(boundaryReasons.get(0).signalId()).isEqualTo(SignalId.VELOCITY);
+        assertThat(boundaryReasons.get(0).explanation())
+            .isEqualTo("High transfer velocity: 4 outgoing transfers in the last 15 minutes reached the threshold of 4.");
+
+        assertThat(boundaryReasons.get(1).signalId()).isEqualTo(SignalId.AMOUNT_ZSCORE);
+        assertThat(boundaryReasons.get(1).explanation())
+            .isEqualTo("Unusual transfer amount: amount 10000 has z-score 3.0 across 1 prior transfer (mean 4000.0, std dev 500.0), which reached the threshold of 3.0.");
+
+        assertThat(boundaryReasons.get(2).signalId()).isEqualTo(SignalId.NEW_COUNTERPARTY);
+        assertThat(boundaryReasons.get(2).explanation())
+            .isEqualTo("New counterparty: account 10 is paying account 20, and this source has never paid this destination before.")
+            .contains("this source has never paid this destination before");
+
+        assertThat(boundaryReasons.get(3).signalId()).isEqualTo(SignalId.ROUND_NUMBER);
+        assertThat(boundaryReasons.get(3).explanation())
+            .isEqualTo("Round-number amount: transfer amount 10000 is a whole multiple of 10000.");
+
+        assertThat(boundaryReasons.get(4).signalId()).isEqualTo(SignalId.UNUSUAL_HOUR);
+        assertThat(boundaryReasons.get(4).explanation())
+            .isEqualTo("Unusual transfer hour: transfer occurred at hour 0 in UTC, which is inside the unusual window from hour 0 inclusive to hour 6 exclusive.")
+            .contains("inside the unusual window")
+            .doesNotContain("outside");
+
+        // All deterministic reasons pass full validator grounding checks (no unprovided numbers or signals)
+        validator.validate(
+            new RiskExplanation("Transfer 601 flagged with score 100.", boundaryReasons, "HOLD_AND_INVESTIGATE"),
+            boundaryBundle
+        );
+
+        // Above-threshold & upper/wrap-around hour window boundaries
+        assertThat(RiskExplanationPromptBuilder.formatVelocityFact(5, 15, 4))
+            .isEqualTo("High transfer velocity: 5 outgoing transfers in the last 15 minutes exceeded the threshold of 4.");
+        assertThat(RiskExplanationPromptBuilder.formatVelocityFact(1, 1, 1))
+            .isEqualTo("High transfer velocity: 1 outgoing transfer in the last 1 minute reached the threshold of 1.");
+
+        assertThat(RiskExplanationPromptBuilder.formatZScoreFact(
+            200_000L, new java.math.BigDecimal("12.5"), 4, new java.math.BigDecimal("5000.0"), new java.math.BigDecimal("1000.0"), new java.math.BigDecimal("3.0")
+        ))
+            .isEqualTo("Unusual transfer amount: amount 200000 has z-score 12.5 across 4 prior transfers (mean 5000.0, std dev 1000.0), which exceeded the threshold of 3.0.");
+
+        assertThat(RiskExplanationPromptBuilder.formatUnusualHourFact(5, "UTC", 0, 6))
+            .contains("hour 5 in UTC, which is inside the unusual window from hour 0 inclusive to hour 6 exclusive.");
+
+        RiskSignals wrapHourSignals = new RiskSignals(
+            10L, 20L, 20_000L, false,
+            1, 15, false,
+            0, 0.0, 0.0, 0.0, false,
+            true, false, true, 23, "America/New_York"
+        );
+        HighRiskExplanationContext wrapContext = new HighRiskExplanationContext(
+            502L, 602L, 75, RiskLevel.HIGH, wrapHourSignals.toMap(),
+            List.of("Deterministic"), "USD", 20_000L, "wrap check",
+            1, 15, 4, 3.0, 10_000L, 22, 4
+        );
+        PromptBundle wrapBundle = promptBuilder.build(wrapContext);
+        assertThat(wrapBundle.deterministicReasons().get(1).explanation())
+            .isEqualTo("Unusual transfer hour: transfer occurred at hour 23 in America/New_York, which is inside the unusual window from hour 22 inclusive to hour 4 exclusive.");
+        validator.validate(
+            new RiskExplanation("Transfer 602 flagged at hour 23.", wrapBundle.deterministicReasons(), "REVIEW_AND_VERIFY"),
+            wrapBundle
+        );
     }
 
     @Test

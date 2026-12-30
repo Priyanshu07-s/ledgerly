@@ -10,9 +10,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Enforces faithfulness and schema constraints on generated {@link RiskExplanation} objects (PRD R4):
- * every reason must cite a provided signal ID, unknown IDs are rejected, and any number not
- * supplied in the signal facts is rejected.
+ * Enforces faithfulness and schema constraints on generated {@link ModelRiskExplanation} and
+ * assembled {@link RiskExplanation} objects (PRD R4): any signal IDs and numbers in the summary
+ * and action must match provided signal facts.
  */
 @Component
 public class RiskExplanationValidator {
@@ -24,35 +24,25 @@ public class RiskExplanationValidator {
     private static final Pattern SIGNAL_TOKEN_PATTERN = Pattern.compile("\\bSIG_[A-Z0-9_]+\\b");
     private static final Pattern NUMBER_PATTERN = Pattern.compile("(?<![A-Za-z0-9_])-?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?");
 
+    public void validate(ModelRiskExplanation draft, PromptBundle promptBundle) {
+        if (draft == null) {
+            throw new InvalidRiskExplanationException("Explanation response must not be null");
+        }
+        validateSummaryAndAction(draft.summary(), draft.recommendedAction(), promptBundle);
+    }
+
     public void validate(RiskExplanation explanation, PromptBundle promptBundle) {
         if (explanation == null) {
             throw new InvalidRiskExplanationException("Explanation response must not be null");
         }
-        if (explanation.summary() == null || explanation.summary().isBlank()) {
-            throw new InvalidRiskExplanationException("Explanation summary must not be blank");
-        }
-        if (explanation.summary().length() > MAX_SUMMARY_LENGTH) {
-            throw new InvalidRiskExplanationException("Explanation summary exceeds maximum length");
-        }
-        if (explanation.recommendedAction() == null || explanation.recommendedAction().isBlank()) {
-            throw new InvalidRiskExplanationException("Explanation recommendedAction must not be blank");
-        }
-        if (explanation.recommendedAction().length() > MAX_ACTION_LENGTH) {
-            throw new InvalidRiskExplanationException("Explanation recommendedAction exceeds maximum length");
-        }
+        validateSummaryAndAction(explanation.summary(), explanation.recommendedAction(), promptBundle);
+
         if (explanation.reasons() == null || explanation.reasons().isEmpty()) {
             throw new InvalidRiskExplanationException("Explanation must cite at least one provided signal reason");
         }
 
         Set<String> allowedIds = promptBundle.allowedSignalIds();
         Set<BigDecimal> allowedNumbers = promptBundle.allowedNumbers();
-
-        if (allowedIds.isEmpty()) {
-            throw new InvalidRiskExplanationException("No triggered signal IDs available to justify HIGH-risk assessment");
-        }
-
-        validateTextGrounding(explanation.summary(), "summary", allowedIds, allowedNumbers);
-        validateTextGrounding(explanation.recommendedAction(), "recommendedAction", allowedIds, allowedNumbers);
 
         for (ReasonCitation reason : explanation.reasons()) {
             if (reason == null || reason.signalId() == null || reason.signalId().isBlank()) {
@@ -71,6 +61,31 @@ public class RiskExplanationValidator {
             }
             validateTextGrounding(reason.explanation(), "reason(" + reason.signalId() + ")", allowedIds, allowedNumbers);
         }
+    }
+
+    private void validateSummaryAndAction(String summary, String recommendedAction, PromptBundle promptBundle) {
+        if (summary == null || summary.isBlank()) {
+            throw new InvalidRiskExplanationException("Explanation summary must not be blank");
+        }
+        if (summary.length() > MAX_SUMMARY_LENGTH) {
+            throw new InvalidRiskExplanationException("Explanation summary exceeds maximum length");
+        }
+        if (recommendedAction == null || recommendedAction.isBlank()) {
+            throw new InvalidRiskExplanationException("Explanation recommendedAction must not be blank");
+        }
+        if (recommendedAction.length() > MAX_ACTION_LENGTH) {
+            throw new InvalidRiskExplanationException("Explanation recommendedAction exceeds maximum length");
+        }
+
+        Set<String> allowedIds = promptBundle.allowedSignalIds();
+        Set<BigDecimal> allowedNumbers = promptBundle.allowedNumbers();
+
+        if (allowedIds.isEmpty()) {
+            throw new InvalidRiskExplanationException("No triggered signal IDs available to justify HIGH-risk assessment");
+        }
+
+        validateTextGrounding(summary, "summary", allowedIds, allowedNumbers);
+        validateTextGrounding(recommendedAction, "recommendedAction", allowedIds, allowedNumbers);
     }
 
     private void validateTextGrounding(
