@@ -77,7 +77,8 @@ import static org.mockito.Mockito.when;
     "ledgerly.ai.assistant.max-history-events=8",
     "ledgerly.ai.assistant.max-tool-calls-per-request=3",
     "ledgerly.ai.assistant.max-result-size=3",
-    "ledgerly.ai.assistant.timeout-ms=5000",
+    "ledgerly.ai.assistant.timeout-ms=2000",
+    "ledgerly.ai.assistant.total-timeout-ms=2500",
     "spring.ai.tools.limits.max-total-tool-calls=3",
     "spring.ai.tools.limits.max-calls-per-tool-default=3",
     "spring.ai.tools.limits.on-limit-exceeded=throw"
@@ -234,6 +235,17 @@ class AssistantIntegrationTest {
         assertThat(bobSessions.statusCode()).isEqualTo(200);
         assertThat(bobSessions.body()).doesNotContain(sessionId);
 
+        // Unknown sessionId returns 404 and is never created by caller-supplied ID
+        String inventedSessionId = "caller-invented-session-999";
+        HttpResponse<String> unknownMessages = getJson(aliceToken, "/api/assistant/sessions/" + inventedSessionId + "/messages");
+        assertThat(unknownMessages.statusCode()).isEqualTo(404);
+        SseHttpResult unknownChat = postChatSse(aliceToken, "Hello", inventedSessionId);
+        assertThat(unknownChat.statusCode()).isEqualTo(404);
+        Integer inventedCount = jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM ai_session WHERE id = ?", Integer.class, inventedSessionId
+        );
+        assertThat(inventedCount).isZero();
+
         HttpResponse<String> unauthChat = postChatRaw(null, Map.of("message", "hi"));
         assertThat(unauthChat.statusCode()).isEqualTo(401);
 
@@ -333,11 +345,16 @@ class AssistantIntegrationTest {
         SseHttpResult clientResp = postChatSse(aliceToken, "Inspect Bob and review queue plus my tx", null);
         assertThat(clientResp.statusCode()).isEqualTo(200);
         assertThat(clientToolResponses)
-            .anyMatch(r -> r.contains("Access denied to account " + bobAcc.id()) && !r.contains("888888"))
-            .anyMatch(r -> r.contains("CLIENT role cannot access the review queue"))
-            .anyMatch(r -> r.contains("\"transactionId\":" + aliceHigh.id()) && r.contains("\"reviewId\":null") && r.contains("\"reviewStatus\":null"));
+            .noneMatch(r -> r.contains("888888"))
+            .noneMatch(r -> r.contains("100"))
+            .noneMatch(r -> r.contains("score"))
+            .noneMatch(r -> r.contains("reasons"))
+            .noneMatch(r -> r.contains("signals"))
+            .noneMatch(r -> r.contains("explanation"))
+            .anyMatch(r -> r.equals("Access denied."))
+            .anyMatch(r -> r.equals("Access denied: review queue requires ADMIN or ANALYST role."));
 
-        // Case 2: Bob asks for Alice's carolHigh tx risk and searchTransactions on Alice -> both denied
+        // Case 2: Bob asks for Alice's carolHigh tx risk and searchTransactions on Carol, plus unfiltered searchTransactions
         reset(chatModel);
         when(chatModel.getOptions()).thenReturn(OpenAiChatOptions.builder().model("mock-assistant-model").build());
         AtomicInteger bobStep = new AtomicInteger();
@@ -351,12 +368,31 @@ class AssistantIntegrationTest {
             if (step == 2) {
                 return Flux.just(toolCallChunk("b2", "searchTransactions", "{\"accountId\":" + carolAcc.id() + ",\"limit\":5}", 10, 5, 15));
             }
+            if (step == 3) {
+                // Search with NO account filter (maxResultSize=3; seed includes 4 bob->alice + alice->carol)
+                return Flux.just(toolCallChunk("b3", "searchTransactions", "{\"limit\":10}", 10, 5, 15));
+            }
             return Flux.just(textChunk("Denied.", 10, 5, 15));
         });
-        postChatSse(bobToken, "Check Alice-to-Carol", null);
+        postChatSse(bobToken, "Check Alice-to-Carol and list my transfers", null);
         assertThat(bobToolResponses)
-            .anyMatch(r -> r.contains("Access denied to risk assessment for transaction " + aliceHigh.id()))
-            .anyMatch(r -> r.contains("Access denied to account " + carolAcc.id()));
+            .anyMatch(r -> r.equals("Access denied."));
+        String bobUnfilteredSearch = bobToolResponses.stream()
+            .filter(r -> r.contains("\"transactionId\""))
+            .findFirst()
+            .orElseThrow();
+        List<Map<String, Object>> bobHits = objectMapper.readValue(bobUnfilteredSearch, new TypeReference<>() {});
+        assertThat(bobHits).isNotEmpty();
+        assertThat(bobHits).allSatisfy(hit -> {
+            long srcId = ((Number) hit.get("sourceAccountId")).longValue();
+            long dstId = ((Number) hit.get("destinationAccountId")).longValue();
+            assertThat(srcId == bobAcc.id() || dstId == bobAcc.id())
+                .as("CLIENT unfiltered search must return only transactions sent or received by caller")
+                .isTrue();
+        });
+        assertThat(bobHits)
+            .extracting(hit -> ((Number) hit.get("transactionId")).longValue())
+            .doesNotContain(aliceHigh.id());
 
         // Case 3: ANALYST calls searchTransactions(limit=50) + listFlagged -> capped to max-result-size=3, hostile memo safely delimited!
         reset(chatModel);
@@ -443,19 +479,39 @@ class AssistantIntegrationTest {
         assertThat(limitResp.errorPayload().get("code")).isEqualTo("TOOL_LIMIT_EXCEEDED");
         assertThat(String.valueOf(limitResp.errorPayload().get("message"))).contains("Maximum tool calls");
 
-        // Model failure emits clear SSE error event
+        // Model failure emits ONLY fixed, safe SSE error message (no internal exception / SQL text)
         reset(chatModel);
         when(chatModel.getOptions()).thenReturn(OpenAiChatOptions.builder().model("mock-assistant-model").build());
         when(chatModel.stream(any(Prompt.class))).thenReturn(
-            Flux.error(new RuntimeException("Upstream model temporarily unavailable"))
+            Flux.error(new RuntimeException("FATAL: SELECT * FROM users WHERE password_hash = 'secret'"))
         );
 
         SseHttpResult failResp = postChatSse(adminToken, "Check account 1", null);
         assertThat(failResp.statusCode()).isEqualTo(200);
         assertThat(failResp.errorPayload()).isNotNull();
         assertThat(failResp.errorPayload().get("code")).isEqualTo("ASSISTANT_ERROR");
+        assertThat(failResp.errorPayload().get("message"))
+            .isEqualTo("Assistant failed to generate a response");
         assertThat(String.valueOf(failResp.errorPayload().get("message")))
-            .contains("Upstream model temporarily unavailable");
+            .doesNotContain("SELECT")
+            .doesNotContain("password_hash")
+            .doesNotContain("FATAL");
+
+        // Total time limit (2500ms) aborts slow trickle stream even when each chunk arrives within idle timeout (2000ms)
+        reset(chatModel);
+        when(chatModel.getOptions()).thenReturn(OpenAiChatOptions.builder().model("mock-assistant-model").build());
+        when(chatModel.stream(any(Prompt.class))).thenReturn(
+            Flux.interval(Duration.ofMillis(400))
+                .take(10)
+                .map(idx -> textChunk("tok-" + idx + " ", 5, 2, 7))
+        );
+
+        SseHttpResult totalTimeoutResp = postChatSse(adminToken, "Stream slow trickle", null);
+        assertThat(totalTimeoutResp.statusCode()).isEqualTo(200);
+        assertThat(totalTimeoutResp.errorPayload()).isNotNull();
+        assertThat(totalTimeoutResp.errorPayload().get("code")).isEqualTo("ASSISTANT_TIMEOUT");
+        assertThat(totalTimeoutResp.errorPayload().get("message"))
+            .isEqualTo("Assistant response timed out");
 
         // Ledger state unchanged
         assertThat(countTable("transactions")).isEqualTo(txBefore);

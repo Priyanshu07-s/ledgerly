@@ -50,20 +50,11 @@ public class AssistantSessionService {
 
         String normalized = validateSessionId(requestedSessionId);
         Session existing = sessionService.findById(normalized);
-        if (existing != null) {
-            assertOwnership(caller, existing);
-            return existing;
+        if (existing == null) {
+            throw new ResourceNotFoundException("Assistant session not found");
         }
-
-        return sessionService.create(
-            CreateSessionRequest.builder()
-                .id(normalized)
-                .metadata(Map.of(
-                    SessionAttributes.PRINCIPAL_NAME, caller.clientId(),
-                    "role", caller.role().name()
-                ))
-                .build()
-        );
+        assertOwnership(caller, existing);
+        return existing;
     }
 
     public List<SessionSummary> listOwnedSessions(AuthenticatedClient caller) {

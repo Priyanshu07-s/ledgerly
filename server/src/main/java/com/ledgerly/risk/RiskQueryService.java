@@ -138,6 +138,9 @@ public class RiskQueryService {
         if (callerClientId == null || callerClientId.isBlank()) {
             throw new IllegalArgumentException("callerClientId must not be blank");
         }
+        if (!canReadAll) {
+            throw new AccessDeniedException("CLIENT role cannot access risk assessments");
+        }
 
         List<ScopedAssessmentRow> rows = jdbcTemplate.query(
             RISK_ASSESSMENT_BY_TX_SQL,
@@ -149,16 +152,6 @@ public class RiskQueryService {
         }
 
         ScopedAssessmentRow row = rows.getFirst();
-        if (!canReadAll
-            && !callerClientId.equals(row.sourceOwner())
-            && !callerClientId.equals(row.destinationOwner())) {
-            throw new AccessDeniedException("Access denied to risk assessment for transaction " + transactionId);
-        }
-
-        // CLIENT sees its own assessment data only and never sees review queue metadata.
-        Long exposedReviewId = canReadAll ? row.reviewId() : null;
-        ReviewStatus exposedReviewStatus = canReadAll ? row.reviewStatus() : null;
-
         return new ScopedRiskAssessment(
             row.riskAssessmentId(),
             row.transactionId(),
@@ -176,8 +169,8 @@ public class RiskQueryService {
             row.explainedAt(),
             row.assessedAt(),
             row.memo(),
-            exposedReviewId,
-            exposedReviewStatus
+            row.reviewId(),
+            row.reviewStatus()
         );
     }
 

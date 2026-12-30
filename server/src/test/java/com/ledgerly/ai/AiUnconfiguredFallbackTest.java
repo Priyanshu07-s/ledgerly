@@ -62,6 +62,18 @@ class AiUnconfiguredFallbackTest {
         long highTx = insertTransfer(src, dst, 500_000L, Instant.parse("2026-12-28T02:00:00Z"), "unconfigured test");
         RiskAssessmentResult result = riskScoringService.assessAndRecord(highTx);
         assertThat(result.riskLevel()).isEqualTo(RiskLevel.HIGH);
+        assertThat(result.reasons())
+            .anyMatch(r -> r.contains("this source has never paid this destination before"))
+            .anyMatch(r -> r.contains("inside the unusual window"));
+
+        // Velocity == threshold (4 of 4 within 15-minute window) uses "reached the threshold" even when no LLM is configured
+        insertTransfer(src, known, 9_100L, Instant.parse("2026-12-29T11:50:00Z"), "v1");
+        insertTransfer(src, known, 9_200L, Instant.parse("2026-12-29T11:53:00Z"), "v2");
+        insertTransfer(src, known, 9_300L, Instant.parse("2026-12-29T11:56:00Z"), "v3");
+        long velTx = insertTransfer(src, known, 9_400L, Instant.parse("2026-12-29T11:59:00Z"), "velocity boundary");
+        RiskAssessmentResult velResult = riskScoringService.assessAndRecord(velTx);
+        assertThat(velResult.reasons())
+            .anyMatch(r -> r.contains("4 outgoing transfers") && r.contains("reached the threshold"));
 
         // Wait for AsyncWakeupListener (AFTER_COMMIT) to transition status to UNAVAILABLE
         String finalStatus = waitUntilExplanationNotPending(result.id());
@@ -73,7 +85,10 @@ class AiUnconfiguredFallbackTest {
         );
         assertThat(row.get("explanation_model")).isEqualTo("unconfigured");
         assertThat((String) row.get("explanation_json")).contains("UNAVAILABLE");
-        assertThat((String) row.get("reasons_json")).contains("Round-number amount");
+        assertThat((String) row.get("reasons_json"))
+            .contains("Round-number amount")
+            .contains("this source has never paid this destination before")
+            .contains("inside the unusual window");
 
         List<ReviewItemResult> reviews = reviewQueueService.listReviews(ReviewStatus.PENDING);
         assertThat(reviews)
@@ -81,7 +96,9 @@ class AiUnconfiguredFallbackTest {
                 assertThat(item.transactionId()).isEqualTo(highTx);
                 assertThat(item.explanationStatus()).isEqualTo(ExplanationStatus.UNAVAILABLE);
                 assertThat(item.explanationModel()).isEqualTo("unconfigured");
-                assertThat(item.reasons()).isNotEmpty();
+                assertThat(item.reasons())
+                    .anyMatch(r -> r.contains("this source has never paid this destination before"))
+                    .anyMatch(r -> r.contains("inside the unusual window"));
             });
     }
 

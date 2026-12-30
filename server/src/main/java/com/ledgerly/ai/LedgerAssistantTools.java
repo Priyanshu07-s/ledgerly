@@ -4,6 +4,7 @@ import com.ledgerly.ledger.AccountBalanceResult;
 import com.ledgerly.ledger.LedgerReadService;
 import com.ledgerly.ledger.LedgerReadService.SearchTransactionsQuery;
 import com.ledgerly.ledger.LedgerReadService.TransactionSearchHit;
+import com.ledgerly.ledger.ResourceNotFoundException;
 import com.ledgerly.ledger.TransactionStatus;
 import com.ledgerly.risk.ReviewStatus;
 import com.ledgerly.risk.RiskQueryService;
@@ -11,6 +12,8 @@ import com.ledgerly.risk.RiskQueryService.FlaggedQueueItem;
 import com.ledgerly.risk.RiskQueryService.ScopedRiskAssessment;
 import com.ledgerly.security.AuthenticatedClient;
 import com.ledgerly.security.UserRole;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.security.access.AccessDeniedException;
@@ -30,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class LedgerAssistantTools {
 
+    private static final Logger log = LoggerFactory.getLogger(LedgerAssistantTools.class);
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final AuthenticatedClient caller;
@@ -78,10 +82,10 @@ public class LedgerAssistantTools {
             return result;
         } catch (AccessDeniedException ex) {
             metricsService.recordToolCall("getBalance", caller.role(), "denied");
-            throw ex;
+            throw translateAccessDenied("getBalance", ex, "Access denied.");
         } catch (RuntimeException ex) {
             metricsService.recordToolCall("getBalance", caller.role(), "error");
-            throw ex;
+            throw translateFailure("getBalance", ex);
         }
     }
 
@@ -112,16 +116,16 @@ public class LedgerAssistantTools {
             return hits.stream().map(LedgerAssistantTools::toSafeHit).toList();
         } catch (AccessDeniedException ex) {
             metricsService.recordToolCall("searchTransactions", caller.role(), "denied");
-            throw ex;
+            throw translateAccessDenied("searchTransactions", ex, "Access denied.");
         } catch (RuntimeException ex) {
             metricsService.recordToolCall("searchTransactions", caller.role(), "error");
-            throw ex;
+            throw translateFailure("searchTransactions", ex);
         }
     }
 
     @Tool(
         name = "getRiskAssessment",
-        description = "Read deterministic risk score, level, reasons, signals, and AI explanation status for a transaction ID scoped to caller permissions."
+        description = "Read deterministic risk score, level, reasons, signals, and AI explanation status for a transaction ID (ADMIN and ANALYST only; denied for CLIENT)."
     )
     public SafeRiskAssessment getRiskAssessment(
         @ToolParam(description = "Positive numeric transaction ID to inspect.") long transactionId
@@ -140,10 +144,10 @@ public class LedgerAssistantTools {
             return toSafeAssessment(assessment);
         } catch (AccessDeniedException ex) {
             metricsService.recordToolCall("getRiskAssessment", caller.role(), "denied");
-            throw ex;
+            throw translateAccessDenied("getRiskAssessment", ex, "Access denied.");
         } catch (RuntimeException ex) {
             metricsService.recordToolCall("getRiskAssessment", caller.role(), "error");
-            throw ex;
+            throw translateFailure("getRiskAssessment", ex);
         }
     }
 
@@ -169,10 +173,14 @@ public class LedgerAssistantTools {
             return items.stream().map(LedgerAssistantTools::toSafeFlagged).toList();
         } catch (AccessDeniedException ex) {
             metricsService.recordToolCall("listFlagged", caller.role(), "denied");
-            throw ex;
+            throw translateAccessDenied(
+                "listFlagged",
+                ex,
+                "Access denied: review queue requires ADMIN or ANALYST role."
+            );
         } catch (RuntimeException ex) {
             metricsService.recordToolCall("listFlagged", caller.role(), "error");
-            throw ex;
+            throw translateFailure("listFlagged", ex);
         }
     }
 
@@ -184,6 +192,62 @@ public class LedgerAssistantTools {
                 "Tool call limit of " + properties.getMaxToolCallsPerRequest() + " per request exceeded"
             );
         }
+    }
+
+    private AccessDeniedException translateAccessDenied(
+        String toolName,
+        AccessDeniedException ex,
+        String fixedMessage
+    ) {
+        log.warn("Assistant tool {} denied for role={}: {}", toolName, caller.role(), ex.getMessage());
+        return new AccessDeniedException(fixedMessage);
+    }
+
+    private RuntimeException translateFailure(String toolName, RuntimeException ex) {
+        if (ex instanceof AssistantToolLimitException) {
+            return ex;
+        }
+        if (ex instanceof ResourceNotFoundException) {
+            log.info("Assistant tool {} found no matching record for role={}: {}", toolName, caller.role(), ex.getMessage());
+            return new ResourceNotFoundException("Requested record was not found.");
+        }
+        if (ex instanceof IllegalArgumentException) {
+            log.info("Assistant tool {} invalid argument for role={}: {}", toolName, caller.role(), ex.getMessage());
+            return new IllegalArgumentException(safeArgumentErrorMessage(ex.getMessage()));
+        }
+        log.warn("Assistant tool {} failed for role={}", toolName, caller.role(), ex);
+        return new IllegalStateException("Tool execution failed.");
+    }
+
+    private static String safeArgumentErrorMessage(String raw) {
+        if (raw == null) {
+            return "Invalid tool argument.";
+        }
+        if (raw.contains("accountId must be a positive")) {
+            return "Invalid accountId: must be a positive integer.";
+        }
+        if (raw.contains("transactionId must be a positive")) {
+            return "Invalid transactionId: must be a positive integer.";
+        }
+        if (raw.contains("Invalid transaction status")) {
+            return "Invalid transaction status: expected POSTED, REVERSED, or REVERSAL.";
+        }
+        if (raw.contains("Invalid review status")) {
+            return "Invalid review status: expected PENDING, APPROVED, or REJECTED.";
+        }
+        if (raw.contains("Invalid ISO-8601 timestamp")) {
+            return "Invalid ISO-8601 timestamp format.";
+        }
+        if (raw.contains("'from' timestamp")) {
+            return "Invalid time range: 'from' must not be after 'to'.";
+        }
+        if (raw.contains("limit must be positive")) {
+            return "Invalid limit: must be positive.";
+        }
+        if (raw.contains("memoContains")) {
+            return "Invalid memoContains filter: exceeds maximum length.";
+        }
+        return "Invalid tool argument.";
     }
 
     private static TransactionStatus parseTransactionStatus(String status) {

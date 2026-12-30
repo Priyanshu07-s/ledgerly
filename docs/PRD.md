@@ -146,11 +146,11 @@
 
 # | A2 | Conversation memory per session (Spring AI Session API, JDBC-backed) |
 
-# | A3 | Read-only tools: `getBalance`, `searchTransactions`, `getRiskAssessment`, `listFlagged`; arguments validated, results scoped to the caller's permissions |
+# | A3 | Read-only tools: `getBalance`, `searchTransactions`, `getRiskAssessment`, `listFlagged`; arguments validated, results scoped to the caller's permissions (`CLIENT` sees only its own balances and transactions, and receives no risk score, reasons, signals, explanation, or review queue through any assistant tool) |
 
 # | A4 | Action tools: `freezeAccount`, `reverseTransaction`. They require \*\*explicit human confirmation\*\* (Spring AI tool-call confirmation), Admin role, and go through the same service layer, idempotency and audit as manual actions |
 
-# | A5 | The model never receives secrets or data the caller cannot see |
+# | A5 | The model never receives secrets or data the caller cannot see (`CLIENT` is blocked from all risk assessment and review queue data) |
 
 # | A6 | Token usage, latency and tool-call counts recorded via Micrometer |
 

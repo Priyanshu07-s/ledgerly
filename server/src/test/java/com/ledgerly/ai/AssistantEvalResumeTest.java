@@ -12,6 +12,18 @@ import com.ledgerly.security.UserRole;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.DefaultToolCallingManager;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.model.tool.ToolExecutionResult;
+import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import tools.jackson.databind.ObjectMapper;
@@ -27,7 +39,11 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Unit tests for assistant eval dataset/resume logic and chat rate limiting (no network calls).
@@ -145,5 +161,52 @@ class AssistantEvalResumeTest {
         assertThatThrownBy(() -> tools.listFlagged("BOGUS", 5))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Invalid review status");
+    }
+
+    @Test
+    void toolFailuresReturnFixedSafeMessagesToModelAndNeverLeakSqlOrRawExceptions() {
+        LedgerReadService ledgerReadService = mock(LedgerReadService.class);
+        RiskQueryService riskQueryService = mock(RiskQueryService.class);
+        when(ledgerReadService.getAccountBalanceScoped(anyLong(), anyString(), anyBoolean()))
+            .thenThrow(new InvalidDataAccessResourceUsageException(
+                "PreparedStatementCallback; bad SQL grammar [SELECT * FROM users WHERE password_hash = ?]"
+            ));
+
+        AssistantMetricsService metrics = new AssistantMetricsService(new SimpleMeterRegistry());
+        LedgerAssistantTools tools = new LedgerAssistantTools(
+            new AuthenticatedClient("admin", "admin", UserRole.ADMIN),
+            ledgerReadService,
+            riskQueryService,
+            new AssistantProperties(),
+            metrics,
+            new AtomicInteger()
+        );
+
+        DefaultToolCallingManager manager = DefaultToolCallingManager.builder()
+            .toolExecutionExceptionProcessor(
+                DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(false).build()
+            )
+            .build();
+
+        Prompt prompt = new Prompt(
+            "check balance",
+            ToolCallingChatOptions.builder().toolCallbacks(ToolCallbacks.from(tools)).build()
+        );
+        ChatResponse response = new ChatResponse(
+            List.of(new Generation(AssistantMessage.builder()
+                .content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("tc-sql", "function", "getBalance", "{\"accountId\":1}")))
+                .build())),
+            ChatResponseMetadata.builder().build()
+        );
+
+        ToolExecutionResult execResult = manager.executeToolCalls(prompt, response);
+        ToolResponseMessage trm = (ToolResponseMessage) execResult.conversationHistory().getLast();
+        String responseToModel = trm.getResponses().getFirst().responseData();
+        assertThat(responseToModel)
+            .isEqualTo("Tool execution failed.")
+            .doesNotContain("SELECT * FROM")
+            .doesNotContain("password_hash")
+            .doesNotContain("PreparedStatementCallback");
     }
 }

@@ -27,6 +27,9 @@ public class AssistantProperties {
     @Positive
     private long timeoutMs = 30_000L;
 
+    @Positive
+    private long totalTimeoutMs = 60_000L;
+
     @Min(0)
     private long evalDelayMs = 16_000L;
 
@@ -68,6 +71,14 @@ public class AssistantProperties {
 
     public void setTimeoutMs(long timeoutMs) {
         this.timeoutMs = timeoutMs;
+    }
+
+    public long getTotalTimeoutMs() {
+        return totalTimeoutMs;
+    }
+
+    public void setTotalTimeoutMs(long totalTimeoutMs) {
+        this.totalTimeoutMs = totalTimeoutMs;
     }
 
     public long getEvalDelayMs() {

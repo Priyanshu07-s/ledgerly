@@ -31,6 +31,7 @@ import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
@@ -125,12 +126,13 @@ public class AssistantChatService {
 
         if (!isMockChatModel() && chatModel instanceof OpenAiChatModel && !isProviderConfigured()) {
             long latencyMs = elapsedMs(startNs);
+            log.warn("Assistant request rejected for role={} sessionId={}: LLM provider not configured", caller.role(), sessionId);
             metricsService.recordRequest(caller.role(), modelLabel, "error", latencyMs, 0, 0, 0);
             return Flux.just(
                 sessionEvent,
                 sse("error", Map.of(
                     "code", "LLM_UNAVAILABLE",
-                    "message", "Assistant LLM provider is not configured (LEDGERLY_LLM_BASE_URL / LEDGERLY_LLM_API_KEY / LEDGERLY_LLM_MODEL)"
+                    "message", "Assistant LLM provider is not configured"
                 ))
             );
         }
@@ -193,6 +195,10 @@ public class AssistantChatService {
             .stream()
             .chatClientResponse()
             .timeout(Duration.ofMillis(properties.getTimeoutMs()))
+            .takeUntilOther(
+                Mono.delay(Duration.ofMillis(properties.getTotalTimeoutMs()))
+                    .flatMap(ignored -> Mono.error(new TimeoutException("Assistant total timeout exceeded")))
+            )
             .doOnNext(ccResponse -> captureUsage(ccResponse, promptTokens, completionTokens, totalTokens))
             .concatMap(ccResponse -> {
                 if (isToolCallLimitExceeded(ccResponse)) {
@@ -238,8 +244,8 @@ public class AssistantChatService {
                     totalTokens.get()
                 );
                 String errorCode = classifyErrorCode(ex);
-                String safeMessage = safeErrorMessage(ex);
-                log.warn("Assistant stream failed for role={} code={} msg={}", caller.role(), errorCode, safeMessage);
+                String safeMessage = safeErrorMessage(errorCode);
+                log.warn("Assistant stream failed for role={} sessionId={} code={}", caller.role(), sessionId, errorCode, ex);
                 return Flux.just(sse("error", Map.of("code", errorCode, "message", safeMessage)));
             });
 
@@ -323,19 +329,12 @@ public class AssistantChatService {
         return "ASSISTANT_ERROR";
     }
 
-    private static String safeErrorMessage(Throwable ex) {
-        for (Throwable t = ex; t != null; t = t.getCause()) {
-            if (t instanceof ToolCallLimitExceededException || t instanceof AssistantToolLimitException) {
-                return "Maximum tool calls per request exceeded";
-            }
-            if (t instanceof TimeoutException) {
-                return "Assistant response timed out";
-            }
-        }
-        String msg = ex.getMessage();
-        if (msg == null || msg.isBlank()) {
-            return "Assistant failed to generate a response";
-        }
-        return msg.length() > 300 ? msg.substring(0, 300) : msg;
+    private static String safeErrorMessage(String errorCode) {
+        return switch (errorCode) {
+            case "TOOL_LIMIT_EXCEEDED" -> "Maximum tool calls per request exceeded";
+            case "ASSISTANT_TIMEOUT" -> "Assistant response timed out";
+            case "LLM_UNAVAILABLE" -> "Assistant LLM provider is not configured";
+            default -> "Assistant failed to generate a response";
+        };
     }
 }

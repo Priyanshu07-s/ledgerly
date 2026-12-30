@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
@@ -312,9 +313,7 @@ public class RiskScoringService {
         List<String> reasons = new ArrayList<>();
         if (velocityTriggered) {
             rawScore += properties.getWeights().getVelocity();
-            reasons.add(String.format(
-                Locale.ROOT,
-                "High transfer velocity: %d outgoing transfers in last %d minutes (threshold >= %d)",
+            reasons.add(RiskSignalFactFormatter.formatVelocityFact(
                 velocityCount,
                 properties.getVelocity().getWindowMinutes(),
                 properties.getVelocity().getMinCount()
@@ -322,37 +321,32 @@ public class RiskScoringService {
         }
         if (zScoreTriggered) {
             rawScore += properties.getWeights().getZScore();
-            reasons.add(String.format(
-                Locale.ROOT,
-                "Amount spike vs account history: z-score %.2f across %d prior transfers (threshold >= %.2f)",
-                zScore,
+            reasons.add(RiskSignalFactFormatter.formatZScoreFact(
+                context.amountMinor(),
+                BigDecimal.valueOf(roundTwoDecimals(zScore)),
                 historyCount,
-                properties.getZScore().getThreshold()
+                BigDecimal.valueOf(roundTwoDecimals(mean)),
+                BigDecimal.valueOf(roundTwoDecimals(stdDev)),
+                BigDecimal.valueOf(properties.getZScore().getThreshold())
             ));
         }
         if (newCounterparty) {
             rawScore += properties.getWeights().getNewCounterparty();
-            reasons.add(String.format(
-                Locale.ROOT,
-                "New counterparty: no prior transfers from account %d to account %d",
+            reasons.add(RiskSignalFactFormatter.formatNewCounterpartyFact(
                 context.sourceAccountId(),
                 context.destinationAccountId()
             ));
         }
         if (roundNumber) {
             rawScore += properties.getWeights().getRoundNumber();
-            reasons.add(String.format(
-                Locale.ROOT,
-                "Round-number amount: %d minor units (multiple of %d)",
+            reasons.add(RiskSignalFactFormatter.formatRoundNumberFact(
                 context.amountMinor(),
                 divisor
             ));
         }
         if (unusualHour) {
             rawScore += properties.getWeights().getUnusualHour();
-            reasons.add(String.format(
-                Locale.ROOT,
-                "Unusual transfer hour: %02d:00 in %s (window %02d:00-%02d:00)",
+            reasons.add(RiskSignalFactFormatter.formatUnusualHourFact(
                 localHour,
                 zoneId.getId(),
                 properties.getUnusualHour().getStartHour(),

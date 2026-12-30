@@ -97,6 +97,7 @@ ledgerly:
       max-tool-calls-per-request: ${LEDGERLY_ASSISTANT_MAX_TOOL_CALLS:8}
       max-result-size: ${LEDGERLY_ASSISTANT_MAX_RESULTS:20}
       timeout-ms: ${LEDGERLY_ASSISTANT_TIMEOUT_MS:30000}
+      total-timeout-ms: ${LEDGERLY_ASSISTANT_TOTAL_TIMEOUT_MS:60000}
       eval-delay-ms: ${LEDGERLY_ASSISTANT_EVAL_DELAY_MS:16000}
   security:
     jwt:
