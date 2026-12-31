@@ -1,5 +1,8 @@
 package com.ledgerly.ledger;
 
+import com.ledgerly.ledger.LedgerReadService.ListAccountsQuery;
+import com.ledgerly.ledger.LedgerReadService.SearchTransactionsQuery;
+import com.ledgerly.ledger.LedgerReadService.TransactionSearchHit;
 import com.ledgerly.ledger.LedgerService.AccountOwnership;
 import com.ledgerly.security.AuthenticatedClient;
 import com.ledgerly.security.UserRole;
@@ -16,10 +19,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
+
 /**
- * Authenticated REST API for double-entry ledger operations.
+ * Authenticated REST API for double-entry ledger operations and scoped dashboard queries.
  * Caller {@code client_id} and role are extracted strictly from the verified JWT.
  */
 @RestController
@@ -27,9 +33,32 @@ import org.springframework.web.bind.annotation.RestController;
 public class LedgerController {
 
     private final LedgerService ledgerService;
+    private final LedgerReadService ledgerReadService;
 
-    public LedgerController(LedgerService ledgerService) {
+    public LedgerController(LedgerService ledgerService, LedgerReadService ledgerReadService) {
         this.ledgerService = ledgerService;
+        this.ledgerReadService = ledgerReadService;
+    }
+
+    @GetMapping("/accounts")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ANALYST', 'CLIENT')")
+    public ResponseEntity<PageResponse<AccountResult>> listAccounts(
+        @AuthenticationPrincipal Jwt jwt,
+        @RequestParam(value = "status", required = false) AccountStatus status,
+        @RequestParam(value = "accountType", required = false) AccountType accountType,
+        @RequestParam(value = "ownerClientId", required = false) String ownerClientId,
+        @RequestParam(value = "page", required = false) Integer page,
+        @RequestParam(value = "size", required = false) Integer size
+    ) {
+        AuthenticatedClient caller = AuthenticatedClient.from(jwt);
+        boolean canReadAll = caller.role() == UserRole.ADMIN || caller.role() == UserRole.ANALYST;
+        return ResponseEntity.ok(ledgerReadService.listAccountsScoped(
+            new ListAccountsQuery(status, accountType, ownerClientId),
+            caller.clientId(),
+            canReadAll,
+            page,
+            size
+        ));
     }
 
     @PostMapping("/accounts")
@@ -79,6 +108,40 @@ public class LedgerController {
             requestId
         ));
         return ResponseEntity.status(HttpStatus.CREATED).body(result);
+    }
+
+    @GetMapping("/transactions")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ANALYST', 'CLIENT')")
+    public ResponseEntity<PageResponse<TransactionSearchHit>> listTransactions(
+        @AuthenticationPrincipal Jwt jwt,
+        @RequestParam(value = "accountId", required = false) Long accountId,
+        @RequestParam(value = "status", required = false) TransactionStatus status,
+        @RequestParam(value = "from", required = false) Instant from,
+        @RequestParam(value = "to", required = false) Instant to,
+        @RequestParam(value = "memoContains", required = false) String memoContains,
+        @RequestParam(value = "page", required = false) Integer page,
+        @RequestParam(value = "size", required = false) Integer size
+    ) {
+        AuthenticatedClient caller = AuthenticatedClient.from(jwt);
+        boolean canReadAll = caller.role() == UserRole.ADMIN || caller.role() == UserRole.ANALYST;
+        return ResponseEntity.ok(ledgerReadService.listTransactionsScoped(
+            new SearchTransactionsQuery(accountId, status, from, to, memoContains, null),
+            caller.clientId(),
+            canReadAll,
+            page,
+            size
+        ));
+    }
+
+    @GetMapping("/transactions/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ANALYST', 'CLIENT')")
+    public ResponseEntity<TransactionDetailResult> getTransactionDetail(
+        @AuthenticationPrincipal Jwt jwt,
+        @PathVariable long id
+    ) {
+        AuthenticatedClient caller = AuthenticatedClient.from(jwt);
+        boolean canReadAll = caller.role() == UserRole.ADMIN || caller.role() == UserRole.ANALYST;
+        return ResponseEntity.ok(ledgerReadService.getTransactionDetailScoped(id, caller.clientId(), canReadAll));
     }
 
     @PostMapping("/transactions/{id}/reverse")

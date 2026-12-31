@@ -44,6 +44,9 @@ spring:
     user: ${LEDGERLY_DB_USER:}
     password: ${LEDGERLY_DB_PASSWORD:}
 ledgerly:
+  pagination:
+    default-page-size: ${LEDGERLY_DEFAULT_PAGE_SIZE:20}
+    max-page-size: ${LEDGERLY_MAX_PAGE_SIZE:50}
   reconciliation:
     schedule-enabled: true
     fixed-delay-ms: 60000

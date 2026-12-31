@@ -12,6 +12,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -90,7 +91,7 @@ public class ReconciliationSnapshotReader {
                     accountCheck.balanceMismatches(),
                     accountCheck.missingBalanceRows(),
                     unbalanced,
-                    Instant.now()
+                    Instant.now().truncatedTo(ChronoUnit.MICROS)
                 );
             } catch (SQLException ex) {
                 conn.rollback();
