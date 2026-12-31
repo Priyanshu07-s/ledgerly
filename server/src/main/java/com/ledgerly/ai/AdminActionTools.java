@@ -1,8 +1,8 @@
 package com.ledgerly.ai;
 
-import com.ledgerly.ledger.ActionProposalConflictException;
-import com.ledgerly.ledger.ActionProposalResult;
-import com.ledgerly.ledger.ActionProposalService;
+import com.ledgerly.actions.ActionProposalConflictException;
+import com.ledgerly.actions.ActionProposalResult;
+import com.ledgerly.actions.ActionProposalService;
 import com.ledgerly.ledger.AlreadyReversedException;
 import com.ledgerly.ledger.InvalidLedgerRequestException;
 import com.ledgerly.ledger.ResourceNotFoundException;

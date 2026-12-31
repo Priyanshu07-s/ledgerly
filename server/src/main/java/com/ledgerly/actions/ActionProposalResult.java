@@ -1,4 +1,4 @@
-package com.ledgerly.ledger;
+package com.ledgerly.actions;
 
 import java.time.Instant;
 

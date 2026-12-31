@@ -77,8 +77,8 @@ import static org.mockito.Mockito.when;
     "ledgerly.ai.assistant.max-history-events=8",
     "ledgerly.ai.assistant.max-tool-calls-per-request=3",
     "ledgerly.ai.assistant.max-result-size=3",
-    "ledgerly.ai.assistant.timeout-ms=2000",
-    "ledgerly.ai.assistant.total-timeout-ms=2500",
+    "ledgerly.ai.assistant.timeout-ms=3000",
+    "ledgerly.ai.assistant.total-timeout-ms=4000",
     "spring.ai.tools.limits.max-total-tool-calls=3",
     "spring.ai.tools.limits.max-calls-per-tool-default=3",
     "spring.ai.tools.limits.on-limit-exceeded=throw"
@@ -466,7 +466,7 @@ class AssistantIntegrationTest {
         var adminActionTools = new AdminActionTools(
             new com.ledgerly.security.AuthenticatedClient("admin", "admin", UserRole.ADMIN),
             "test-session-schema",
-            applicationContext.getBean(com.ledgerly.ledger.ActionProposalService.class),
+            applicationContext.getBean(com.ledgerly.actions.ActionProposalService.class),
             applicationContext.getBean(AssistantProperties.class),
             applicationContext.getBean(AssistantMetricsService.class),
             adminReadTools,
@@ -526,12 +526,12 @@ class AssistantIntegrationTest {
             .doesNotContain("password_hash")
             .doesNotContain("FATAL");
 
-        // Total time limit (2500ms) aborts slow trickle stream even when each chunk arrives within idle timeout (2000ms)
+        // Total time limit (4000ms) aborts slow trickle stream even when each chunk arrives within idle timeout (3000ms)
         reset(chatModel);
         when(chatModel.getOptions()).thenReturn(OpenAiChatOptions.builder().model("mock-assistant-model").build());
         when(chatModel.stream(any(Prompt.class))).thenReturn(
-            Flux.interval(Duration.ofMillis(400))
-                .take(10)
+            Flux.interval(Duration.ofMillis(450))
+                .take(15)
                 .map(idx -> textChunk("tok-" + idx + " ", 5, 2, 7))
         );
 

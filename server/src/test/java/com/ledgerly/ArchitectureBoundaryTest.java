@@ -25,8 +25,8 @@ class ArchitectureBoundaryTest {
     );
 
     @Test
-    void ledgerAuditAndSecurityNeverImportSpringAiOrAiPackage() throws IOException {
-        for (String pkg : List.of("ledger", "audit", "security")) {
+    void ledgerAuditSecurityRiskAndActionsNeverImportSpringAiOrAiPackage() throws IOException {
+        for (String pkg : List.of("ledger", "audit", "security", "risk", "actions")) {
             for (Path file : javaFiles(pkg)) {
                 List<String> imports = extractImports(file);
                 assertThat(imports)
@@ -39,29 +39,32 @@ class ArchitectureBoundaryTest {
     }
 
     @Test
-    void ledgerNeverImportsRiskPackage() throws IOException {
+    void ledgerNeverImportsRiskOrActionsPackageAndProposalsLiveInActions() throws IOException {
         for (Path file : javaFiles("ledger")) {
+            assertThat(file.getFileName().toString())
+                .as("Proposal classes must live in actions, not ledger")
+                .doesNotStartWith("ActionProposal");
             List<String> imports = extractImports(file);
             assertThat(imports)
-                .as("Package ledger must stay independent of risk (%s)", file)
+                .as("Package ledger must stay independent of risk and actions (%s)", file)
+                .noneMatch(imp -> imp.startsWith("com.ledgerly.risk")
+                    || imp.startsWith("com.ledgerly.actions"));
+        }
+        assertThat(javaFiles("actions")).isNotEmpty();
+    }
+
+    @Test
+    void actionsNeverImportsRiskPackage() throws IOException {
+        for (Path file : javaFiles("actions")) {
+            List<String> imports = extractImports(file);
+            assertThat(imports)
+                .as("Package actions must stay independent of risk (%s)", file)
                 .noneMatch(imp -> imp.startsWith("com.ledgerly.risk"));
         }
     }
 
     @Test
-    void riskNeverImportsSpringAiOrAiPackage() throws IOException {
-        for (Path file : javaFiles("risk")) {
-            List<String> imports = extractImports(file);
-            assertThat(imports)
-                .as("Package risk must not import Spring AI or ai (%s)", file)
-                .noneMatch(imp -> imp.startsWith("org.springframework.ai")
-                    || imp.startsWith("com.openai")
-                    || imp.startsWith("com.ledgerly.ai"));
-        }
-    }
-
-    @Test
-    void aiReadsRiskOnlyThroughServicesWithoutDirectJdbcAccess() throws IOException {
+    void aiReadsRiskAndActionsOnlyThroughServicesWithoutDirectJdbcAccess() throws IOException {
         for (Path file : javaFiles("ai")) {
             List<String> imports = extractImports(file);
             assertThat(imports)

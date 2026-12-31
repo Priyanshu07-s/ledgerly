@@ -1,9 +1,25 @@
-package com.ledgerly.ledger;
+package com.ledgerly.actions;
 
 import com.ledgerly.audit.AuditRecordCommand;
 import com.ledgerly.audit.AuditService;
+import com.ledgerly.ledger.AccountFrozenException;
+import com.ledgerly.ledger.AccountResult;
+import com.ledgerly.ledger.AccountStatus;
+import com.ledgerly.ledger.AlreadyReversedException;
+import com.ledgerly.ledger.InsufficientFundsException;
+import com.ledgerly.ledger.InvalidLedgerRequestException;
+import com.ledgerly.ledger.LedgerOverflowException;
+import com.ledgerly.ledger.LedgerService;
+import com.ledgerly.ledger.ResourceNotFoundException;
+import com.ledgerly.ledger.ReverseTransactionCommand;
+import com.ledgerly.ledger.TransactionResult;
+import com.ledgerly.ledger.TransactionStatus;
 import com.ledgerly.security.AuthenticatedClient;
 import com.ledgerly.security.UserRole;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.security.access.AccessDeniedException;
@@ -20,17 +36,20 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Server-enforced lifecycle for ADMIN action proposals (PRD A4).
- * Tool calls may only create PENDING proposals; execution happens solely via explicit
- * authenticated confirmation through {@link #confirmProposal}, which rechecks role,
- * ownership, session binding, expiry, and target ledger state under a row lock.
+ * Tool calls only persist PENDING proposals. Confirmation runs in a single atomic transaction
+ * (lock -> recheck -> audit -> execute via LedgerService -> mark EXECUTED); on any rollback,
+ * FAILED state and fixed error messages are recorded afterwards in a dedicated transaction.
  */
 @Service
 public class ActionProposalService {
 
+    private static final Logger log = LoggerFactory.getLogger(ActionProposalService.class);
     private static final int MAX_REASON_LENGTH = 500;
+    private static final HttpStatusCode UNPROCESSABLE_ENTITY = HttpStatusCode.valueOf(422);
 
     private static final RowMapper<ActionProposalResult> PROPOSAL_MAPPER = (rs, rowNum) -> new ActionProposalResult(
         rs.getLong("id"),
@@ -102,7 +121,7 @@ public class ActionProposalService {
         if (account.status() == AccountStatus.FROZEN) {
             throw new ActionProposalConflictException(
                 "ACCOUNT_ALREADY_FROZEN",
-                "Account " + accountId + " is already frozen"
+                "Target account is already frozen"
             );
         }
 
@@ -160,31 +179,35 @@ public class ActionProposalService {
             throw new InvalidLedgerRequestException("proposalId must be positive");
         }
         String effectiveRequestId = normalizeRequestId(requestId, proposalId);
+        AtomicBoolean enteredExecution = new AtomicBoolean(false);
 
-        ClaimOutcome claim = transactionTemplate.execute(status ->
-            claimPendingForConfirmation(caller, proposalId, effectiveRequestId)
-        );
-        if (claim == null) {
-            throw new IllegalStateException("Failed to claim action proposal " + proposalId);
-        }
-        if (claim.expired()) {
-            throw new ActionProposalExpiredException(proposalId);
-        }
-
-        ActionProposalResult claimed = claim.proposal();
         try {
-            ActionProposalResult executed = transactionTemplate.execute(status ->
-                executeClaimedProposal(caller, claimed, effectiveRequestId)
+            ConfirmOutcome outcome = transactionTemplate.execute(status ->
+                executeConfirmationAtomically(caller, proposalId, effectiveRequestId, enteredExecution)
             );
-            if (executed == null) {
-                throw new IllegalStateException("Failed to execute action proposal " + proposalId);
+            if (outcome == null) {
+                throw new IllegalStateException("Failed to execute action proposal confirmation");
             }
-            return executed;
+            if (outcome.expired()) {
+                throw new ActionProposalExpiredException(proposalId);
+            }
+            return outcome.proposal();
         } catch (RuntimeException ex) {
-            transactionTemplate.executeWithoutResult(status ->
-                markExecutionFailed(caller, claimed, effectiveRequestId, ex)
+            if (!enteredExecution.get()) {
+                throw ex;
+            }
+            FixedFailure failure = classifyFailure(ex);
+            log.warn(
+                "Action proposal {} failed during confirmation execution (code={}, status={})",
+                proposalId,
+                failure.code(),
+                failure.status().value(),
+                ex
             );
-            throw ex;
+            transactionTemplate.executeWithoutResult(status ->
+                markExecutionFailed(caller, proposalId, effectiveRequestId, failure)
+            );
+            throw new ActionProposalExecutionException(failure.status(), failure.code(), failure.fixedMessage());
         }
     }
 
@@ -292,10 +315,11 @@ public class ActionProposalService {
         );
     }
 
-    private ClaimOutcome claimPendingForConfirmation(
+    private ConfirmOutcome executeConfirmationAtomically(
         AuthenticatedClient caller,
         long proposalId,
-        String requestId
+        String requestId,
+        AtomicBoolean enteredExecution
     ) {
         ActionProposalResult locked = lockProposalForAdmin(caller, proposalId);
         if (locked.status() == ActionProposalStatus.EXPIRED) {
@@ -311,15 +335,70 @@ public class ActionProposalService {
         Instant now = clock.instant();
         if (!now.isBefore(locked.expiresAt())) {
             markExpired(caller, locked, now, requestId);
-            return new ClaimOutcome(locked, true);
+            return new ConfirmOutcome(locked, true);
         }
 
-        ActionProposalResult claimed = jdbcTemplate.queryForObject(
+        enteredExecution.set(true);
+
+        Map<String, Object> confirmDetails = new LinkedHashMap<>();
+        confirmDetails.put("sessionId", locked.sessionId());
+        confirmDetails.put("actionType", locked.actionType().name());
+        confirmDetails.put("targetId", locked.targetId());
+        if (locked.proposedReason() != null) {
+            confirmDetails.put("proposedReason", locked.proposedReason());
+        }
+        auditService.record(new AuditRecordCommand(
+            caller.clientId(),
+            "ACTION_PROPOSAL_CONFIRMED",
+            "ACTION_PROPOSAL",
+            String.valueOf(proposalId),
+            requestId,
+            confirmDetails
+        ));
+
+        String resultEntityType;
+        String resultEntityId;
+        switch (locked.actionType()) {
+            case FREEZE_ACCOUNT -> {
+                AccountStateRow account = loadAccountState(locked.targetId(), true);
+                if (account.system()) {
+                    throw new InvalidLedgerRequestException(
+                        "Cannot freeze or unfreeze system account " + locked.targetId()
+                    );
+                }
+                if (account.status() == AccountStatus.FROZEN) {
+                    throw new ActionProposalConflictException(
+                        "ACCOUNT_ALREADY_FROZEN",
+                        "Target account is already frozen"
+                    );
+                }
+                AccountResult frozen = ledgerService.freezeAccount(locked.targetId(), caller.clientId(), requestId);
+                resultEntityType = "ACCOUNT";
+                resultEntityId = String.valueOf(frozen.id());
+            }
+            case REVERSE_TRANSACTION -> {
+                TransactionResult reversal = ledgerService.reverseTransaction(
+                    new ReverseTransactionCommand(
+                        locked.targetId(),
+                        caller.clientId(),
+                        locked.proposedReason(),
+                        requestId
+                    )
+                );
+                resultEntityType = "TRANSACTION";
+                resultEntityId = String.valueOf(reversal.id());
+            }
+            default -> throw new IllegalStateException("Unsupported action type: " + locked.actionType());
+        }
+
+        ActionProposalResult executed = jdbcTemplate.queryForObject(
             """
             UPDATE assistant_action_proposals
-               SET status = 'CONFIRMING',
+               SET status = 'EXECUTED',
                    decided_at = ?,
-                   decided_by = ?
+                   decided_by = ?,
+                   result_entity_type = ?,
+                   result_entity_id = ?
              WHERE id = ? AND status = 'PENDING'
             RETURNING id, session_id, admin_client_id, action_type, target_id, proposed_reason, status,
                       expires_at, created_at, decided_at, decided_by, decision_reason,
@@ -328,150 +407,91 @@ public class ActionProposalService {
             PROPOSAL_MAPPER,
             Timestamp.from(now),
             caller.clientId(),
-            proposalId
-        );
-        if (claimed == null) {
-            throw new ActionProposalConflictException(
-                "PROPOSAL_ALREADY_DECIDED",
-                "Action proposal " + proposalId + " is already claimed"
-            );
-        }
-
-        Map<String, Object> auditDetails = new LinkedHashMap<>();
-        auditDetails.put("sessionId", claimed.sessionId());
-        auditDetails.put("actionType", claimed.actionType().name());
-        auditDetails.put("targetId", claimed.targetId());
-        if (claimed.proposedReason() != null) {
-            auditDetails.put("proposedReason", claimed.proposedReason());
-        }
-
-        auditService.record(new AuditRecordCommand(
-            caller.clientId(),
-            "ACTION_PROPOSAL_CONFIRMED",
-            "ACTION_PROPOSAL",
-            String.valueOf(proposalId),
-            requestId,
-            auditDetails
-        ));
-
-        return new ClaimOutcome(claimed, false);
-    }
-
-    private ActionProposalResult executeClaimedProposal(
-        AuthenticatedClient caller,
-        ActionProposalResult proposal,
-        String requestId
-    ) {
-        String resultEntityType;
-        String resultEntityId;
-
-        switch (proposal.actionType()) {
-            case FREEZE_ACCOUNT -> {
-                AccountStateRow account = loadAccountState(proposal.targetId(), true);
-                if (account.system()) {
-                    throw new InvalidLedgerRequestException(
-                        "Cannot freeze or unfreeze system account " + proposal.targetId()
-                    );
-                }
-                if (account.status() == AccountStatus.FROZEN) {
-                    throw new ActionProposalConflictException(
-                        "ACCOUNT_ALREADY_FROZEN",
-                        "Account " + proposal.targetId() + " is already frozen"
-                    );
-                }
-                AccountResult frozen = ledgerService.freezeAccount(proposal.targetId(), caller.clientId(), requestId);
-                resultEntityType = "ACCOUNT";
-                resultEntityId = String.valueOf(frozen.id());
-            }
-            case REVERSE_TRANSACTION -> {
-                TransactionResult reversal = ledgerService.reverseTransaction(
-                    new ReverseTransactionCommand(
-                        proposal.targetId(),
-                        caller.clientId(),
-                        proposal.proposedReason(),
-                        requestId
-                    )
-                );
-                resultEntityType = "TRANSACTION";
-                resultEntityId = String.valueOf(reversal.id());
-            }
-            default -> throw new IllegalStateException("Unsupported action type: " + proposal.actionType());
-        }
-
-        ActionProposalResult executed = jdbcTemplate.queryForObject(
-            """
-            UPDATE assistant_action_proposals
-               SET status = 'EXECUTED',
-                   result_entity_type = ?,
-                   result_entity_id = ?
-             WHERE id = ? AND status = 'CONFIRMING'
-            RETURNING id, session_id, admin_client_id, action_type, target_id, proposed_reason, status,
-                      expires_at, created_at, decided_at, decided_by, decision_reason,
-                      result_entity_type, result_entity_id, error_code, error_message
-            """,
-            PROPOSAL_MAPPER,
             resultEntityType,
             resultEntityId,
-            proposal.proposalId()
+            proposalId
         );
         if (executed == null) {
-            throw new IllegalStateException("Failed to finalize executed proposal " + proposal.proposalId());
+            throw new IllegalStateException("Failed to finalize executed proposal " + proposalId);
         }
 
         auditService.record(new AuditRecordCommand(
             caller.clientId(),
             "ACTION_PROPOSAL_EXECUTED",
             "ACTION_PROPOSAL",
-            String.valueOf(proposal.proposalId()),
+            String.valueOf(proposalId),
             requestId,
             Map.of(
-                "sessionId", proposal.sessionId(),
-                "actionType", proposal.actionType().name(),
-                "targetId", proposal.targetId(),
+                "sessionId", locked.sessionId(),
+                "actionType", locked.actionType().name(),
+                "targetId", locked.targetId(),
                 "resultEntityType", resultEntityType,
                 "resultEntityId", resultEntityId
             )
         ));
 
-        return executed;
+        return new ConfirmOutcome(executed, false);
     }
 
     private void markExecutionFailed(
         AuthenticatedClient caller,
-        ActionProposalResult proposal,
+        long proposalId,
         String requestId,
-        RuntimeException ex
+        FixedFailure failure
     ) {
-        String errorCode = mapErrorCode(ex);
-        String errorMessage = capMessage(ex.getMessage());
+        ActionProposalResult locked = lockProposalForAdmin(caller, proposalId);
+        if (locked.status() != ActionProposalStatus.PENDING) {
+            return;
+        }
 
-        jdbcTemplate.update(
+        Instant now = clock.instant();
+        int updated = jdbcTemplate.update(
             """
             UPDATE assistant_action_proposals
                SET status = 'FAILED',
+                   decided_at = ?,
+                   decided_by = ?,
                    error_code = ?,
                    error_message = ?,
                    decision_reason = ?
-             WHERE id = ? AND status = 'CONFIRMING'
+             WHERE id = ? AND status = 'PENDING'
             """,
-            errorCode,
-            errorMessage,
-            errorMessage,
-            proposal.proposalId()
+            Timestamp.from(now),
+            caller.clientId(),
+            failure.code(),
+            failure.fixedMessage(),
+            failure.fixedMessage(),
+            proposalId
         );
+        if (updated != 1) {
+            return;
+        }
+
+        Map<String, Object> confirmDetails = new LinkedHashMap<>();
+        confirmDetails.put("sessionId", locked.sessionId());
+        confirmDetails.put("actionType", locked.actionType().name());
+        confirmDetails.put("targetId", locked.targetId());
+        auditService.record(new AuditRecordCommand(
+            caller.clientId(),
+            "ACTION_PROPOSAL_CONFIRMED",
+            "ACTION_PROPOSAL",
+            String.valueOf(proposalId),
+            requestId,
+            confirmDetails
+        ));
 
         auditService.record(new AuditRecordCommand(
             caller.clientId(),
             "ACTION_PROPOSAL_FAILED",
             "ACTION_PROPOSAL",
-            String.valueOf(proposal.proposalId()),
+            String.valueOf(proposalId),
             requestId,
             Map.of(
-                "sessionId", proposal.sessionId(),
-                "actionType", proposal.actionType().name(),
-                "targetId", proposal.targetId(),
-                "errorCode", errorCode,
-                "errorMessage", errorMessage
+                "sessionId", locked.sessionId(),
+                "actionType", locked.actionType().name(),
+                "targetId", locked.targetId(),
+                "errorCode", failure.code(),
+                "errorMessage", failure.fixedMessage()
             )
         ));
     }
@@ -676,38 +696,68 @@ public class ActionProposalService {
         return "assistant-proposal-" + proposalId;
     }
 
-    private static String mapErrorCode(RuntimeException ex) {
+    private static FixedFailure classifyFailure(RuntimeException ex) {
         if (ex instanceof AlreadyReversedException) {
-            return "ALREADY_REVERSED";
-        }
-        if (ex instanceof AccountFrozenException) {
-            return "ACCOUNT_FROZEN";
-        }
-        if (ex instanceof InsufficientFundsException) {
-            return "INSUFFICIENT_FUNDS";
-        }
-        if (ex instanceof LedgerOverflowException) {
-            return "LEDGER_OVERFLOW";
-        }
-        if (ex instanceof ResourceNotFoundException) {
-            return "NOT_FOUND";
-        }
-        if (ex instanceof InvalidLedgerRequestException) {
-            return "INVALID_REQUEST";
+            return new FixedFailure(
+                HttpStatus.CONFLICT,
+                "ALREADY_REVERSED",
+                "Target transaction has already been reversed"
+            );
         }
         if (ex instanceof ActionProposalConflictException conflict) {
-            return conflict.getCode();
+            if ("ACCOUNT_ALREADY_FROZEN".equals(conflict.getCode())) {
+                return new FixedFailure(
+                    HttpStatus.CONFLICT,
+                    "ACCOUNT_ALREADY_FROZEN",
+                    "Target account is already frozen"
+                );
+            }
+            return new FixedFailure(
+                HttpStatus.CONFLICT,
+                "PROPOSAL_CONFLICT",
+                "Target state conflicts with proposed action"
+            );
         }
-        return "EXECUTION_ERROR";
-    }
-
-    private static String capMessage(String message) {
-        if (message == null || message.isBlank()) {
-            return "Action proposal execution failed";
+        if (ex instanceof AccountFrozenException) {
+            return new FixedFailure(
+                UNPROCESSABLE_ENTITY,
+                "ACCOUNT_FROZEN",
+                "Target account is frozen"
+            );
         }
-        return message.length() <= MAX_REASON_LENGTH
-            ? message
-            : message.substring(0, MAX_REASON_LENGTH);
+        if (ex instanceof InsufficientFundsException) {
+            return new FixedFailure(
+                UNPROCESSABLE_ENTITY,
+                "INSUFFICIENT_FUNDS",
+                "Insufficient funds for reversal"
+            );
+        }
+        if (ex instanceof LedgerOverflowException) {
+            return new FixedFailure(
+                UNPROCESSABLE_ENTITY,
+                "LEDGER_OVERFLOW",
+                "Ledger balance overflow"
+            );
+        }
+        if (ex instanceof ResourceNotFoundException) {
+            return new FixedFailure(
+                HttpStatus.NOT_FOUND,
+                "NOT_FOUND",
+                "Target record was not found"
+            );
+        }
+        if (ex instanceof InvalidLedgerRequestException) {
+            return new FixedFailure(
+                HttpStatus.BAD_REQUEST,
+                "INVALID_REQUEST",
+                "Target cannot be modified by this proposal"
+            );
+        }
+        return new FixedFailure(
+            HttpStatus.INTERNAL_SERVER_ERROR,
+            "EXECUTION_ERROR",
+            "Proposal execution failed"
+        );
     }
 
     private static Instant toInstantOrNull(OffsetDateTime odt) {
@@ -717,6 +767,9 @@ public class ActionProposalService {
     private record AccountStateRow(long id, AccountStatus status, boolean system) {
     }
 
-    private record ClaimOutcome(ActionProposalResult proposal, boolean expired) {
+    private record ConfirmOutcome(ActionProposalResult proposal, boolean expired) {
+    }
+
+    private record FixedFailure(HttpStatusCode status, String code, String fixedMessage) {
     }
 }

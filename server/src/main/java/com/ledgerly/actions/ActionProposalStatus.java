@@ -1,11 +1,10 @@
-package com.ledgerly.ledger;
+package com.ledgerly.actions;
 
 /**
  * Lifecycle state of a server-enforced ADMIN action proposal.
  */
 public enum ActionProposalStatus {
     PENDING,
-    CONFIRMING,
     EXECUTED,
     REJECTED,
     FAILED,

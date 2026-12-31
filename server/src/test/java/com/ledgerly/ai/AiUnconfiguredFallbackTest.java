@@ -103,7 +103,7 @@ class AiUnconfiguredFallbackTest {
     }
 
     private String waitUntilExplanationNotPending(long assessmentId) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 5_000L;
+        long deadline = System.currentTimeMillis() + 15_000L;
         while (System.currentTimeMillis() < deadline) {
             String status = jdbcTemplate.queryForObject(
                 "SELECT explanation_status FROM risk_assessments WHERE id = ?",

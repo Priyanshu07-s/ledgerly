@@ -1,7 +1,7 @@
 package com.ledgerly.ai;
 
-import com.ledgerly.ledger.ActionProposalResult;
-import com.ledgerly.ledger.ActionProposalService;
+import com.ledgerly.actions.ActionProposalResult;
+import com.ledgerly.actions.ActionProposalService;
 import com.ledgerly.ledger.LedgerReadService;
 import com.ledgerly.risk.RiskQueryService;
 import com.ledgerly.security.AuthenticatedClient;

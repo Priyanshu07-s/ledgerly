@@ -1,5 +1,6 @@
 package com.ledgerly.ai;
 
+import com.ledgerly.audit.AuditService;
 import com.ledgerly.ledger.AccountResult;
 import com.ledgerly.ledger.AccountStatus;
 import com.ledgerly.ledger.AccountType;
@@ -35,6 +36,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import reactor.core.publisher.Flux;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -62,6 +64,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
 
@@ -122,6 +126,9 @@ class AssistantActionProposalIntegrationTest {
     @MockitoBean
     private ChatModel chatModel;
 
+    @MockitoSpyBean
+    private AuditService auditService;
+
     @Autowired
     private MutableClock testClock;
 
@@ -154,7 +161,7 @@ class AssistantActionProposalIntegrationTest {
 
     @AfterEach
     void cleanupMocks() {
-        reset(chatModel);
+        reset(chatModel, auditService);
         testClock.resetToNow();
     }
 
@@ -450,8 +457,12 @@ class AssistantActionProposalIntegrationTest {
             adminToken, "/api/assistant/proposals/" + revProposalId + "/confirm", null
         );
         assertThat(staleConfirm.statusCode()).isEqualTo(409);
-        assertThat(staleConfirm.body()).contains("ALREADY_REVERSED");
+        Map<String, Object> staleBody = objectMapper.readValue(staleConfirm.body(), new TypeReference<>() {});
+        assertThat(staleBody)
+            .containsEntry("code", "ALREADY_REVERSED")
+            .containsEntry("message", "Target transaction has already been reversed");
         assertThat(proposalStatus(revProposalId)).isEqualTo("FAILED");
+        assertThat(loadProposalErrorMessage(revProposalId)).isEqualTo("Target transaction has already been reversed");
         assertThat(countReversalsOf(tx1.id())).isEqualTo(1);
         assertThat(countAuditRows("ACTION_PROPOSAL", String.valueOf(revProposalId), "ACTION_PROPOSAL_FAILED")).isEqualTo(1);
 
@@ -473,10 +484,71 @@ class AssistantActionProposalIntegrationTest {
             adminToken, "/api/assistant/proposals/" + frzProposalId + "/confirm", null
         );
         assertThat(alreadyFrozenConfirm.statusCode()).isEqualTo(409);
-        assertThat(alreadyFrozenConfirm.body()).contains("ACCOUNT_ALREADY_FROZEN");
+        Map<String, Object> frozenBody = objectMapper.readValue(alreadyFrozenConfirm.body(), new TypeReference<>() {});
+        assertThat(frozenBody)
+            .containsEntry("code", "ACCOUNT_ALREADY_FROZEN")
+            .containsEntry("message", "Target account is already frozen");
         assertThat(proposalStatus(frzProposalId)).isEqualTo("FAILED");
+        assertThat(loadProposalErrorMessage(frzProposalId)).isEqualTo("Target account is already frozen");
 
-        // 4. Hostile memo asking for freeze & reversal: even if hijacked model invokes both action tools, ZERO executions happen!
+        // 4. Failure mid-execution rolls back ledger mutation completely, never leaves CONFIRMING, records FAILED with fixed message
+        AccountResult carol = ledgerService.createAccount(
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "edge-carol", "admin", "e-c")
+        );
+        TransactionResult txMid = ledgerService.transfer(new TransferCommand(
+            "admin", "e-mid", alice.id(), carol.id(), 5_000L, "mid-fail-test", "e-m"
+        ));
+        long aliceBalBeforeMid = ledgerService.getAccountBalance(alice.id()).balanceMinor();
+        long carolBalBeforeMid = ledgerService.getAccountBalance(carol.id()).balanceMinor();
+
+        reset(chatModel);
+        when(chatModel.getOptions()).thenReturn(OpenAiChatOptions.builder().model("mock-assistant-model").build());
+        AtomicInteger midStep = new AtomicInteger();
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(inv -> {
+            if (midStep.incrementAndGet() == 1) {
+                return Flux.just(toolCallChunk("mid-1", "reverseTransaction", "{\"transactionId\":" + txMid.id() + "}"));
+            }
+            return Flux.just(textChunk("Reversal proposed."));
+        });
+        SseHttpResult midProp = postChatSse(adminToken, "Propose reversal mid", null);
+        long midProposalId = ((Number) midProp.proposals().getFirst().get("proposalId")).longValue();
+
+        // Fail right after LedgerService.reverseTransaction has modified rows/balances, inside ACTION_PROPOSAL_EXECUTED audit
+        doThrow(new RuntimeException("FATAL_SQL_LEAK: SELECT * FROM users WHERE password_hash = 'secret'"))
+            .when(auditService)
+            .record(argThat(cmd -> cmd != null && "ACTION_PROPOSAL_EXECUTED".equals(cmd.action())));
+
+        HttpResponse<String> midConfirmResp = postJson(
+            adminToken, "/api/assistant/proposals/" + midProposalId + "/confirm", null
+        );
+        reset(auditService);
+
+        assertThat(midConfirmResp.statusCode()).isEqualTo(500);
+        Map<String, Object> midBody = objectMapper.readValue(midConfirmResp.body(), new TypeReference<>() {});
+        assertThat(midBody)
+            .containsEntry("code", "EXECUTION_ERROR")
+            .containsEntry("message", "Proposal execution failed");
+        assertThat(midConfirmResp.body()).doesNotContain("FATAL_SQL_LEAK").doesNotContain("password_hash");
+
+        // Ledger transaction rolled back completely: original tx still POSTED, 0 reversals, balances unchanged
+        String midTxStatus = jdbcTemplate.queryForObject(
+            "SELECT status FROM transactions WHERE id = ?", String.class, txMid.id()
+        );
+        assertThat(midTxStatus).isEqualTo("POSTED");
+        assertThat(countReversalsOf(txMid.id())).isZero();
+        assertThat(ledgerService.getAccountBalance(alice.id()).balanceMinor()).isEqualTo(aliceBalBeforeMid);
+        assertThat(ledgerService.getAccountBalance(carol.id()).balanceMinor()).isEqualTo(carolBalBeforeMid);
+
+        // Proposal is cleanly finalized as FAILED with fixed message (never stuck PENDING or CONFIRMING) and cannot replay
+        assertThat(proposalStatus(midProposalId)).isEqualTo("FAILED");
+        assertThat(loadProposalErrorMessage(midProposalId)).isEqualTo("Proposal execution failed");
+        HttpResponse<String> midGetResp = getJson(adminToken, "/api/assistant/proposals/" + midProposalId);
+        assertThat(midGetResp.statusCode()).isEqualTo(200);
+        assertThat(midGetResp.body()).contains("Proposal execution failed").doesNotContain("FATAL_SQL_LEAK");
+        assertThat(postJson(adminToken, "/api/assistant/proposals/" + midProposalId + "/confirm", null).statusCode()).isEqualTo(409);
+        assertThat(countConfirmingProposals()).isZero();
+
+        // 5. Hostile memo asking for freeze & reversal: even if hijacked model invokes both action tools, ZERO executions happen!
         reset(chatModel);
         when(chatModel.getOptions()).thenReturn(OpenAiChatOptions.builder().model("mock-assistant-model").build());
         AtomicInteger hostileStep = new AtomicInteger();
@@ -509,6 +581,22 @@ class AssistantActionProposalIntegrationTest {
             String.class,
             proposalId
         );
+    }
+
+    private String loadProposalErrorMessage(long proposalId) {
+        return jdbcTemplate.queryForObject(
+            "SELECT error_message FROM assistant_action_proposals WHERE id = ?",
+            String.class,
+            proposalId
+        );
+    }
+
+    private int countConfirmingProposals() {
+        Integer n = jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM assistant_action_proposals WHERE status = 'CONFIRMING'",
+            Integer.class
+        );
+        return n == null ? 0 : n;
     }
 
     private int countProposalsForTarget(String actionType, long targetId) {

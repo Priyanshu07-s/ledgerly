@@ -1,9 +1,9 @@
 package com.ledgerly.ai;
 
+import com.ledgerly.actions.ActionProposalResult;
+import com.ledgerly.actions.ActionProposalService;
 import com.ledgerly.ai.AssistantSessionService.SessionMessageView;
 import com.ledgerly.ai.AssistantSessionService.SessionSummary;
-import com.ledgerly.ledger.ActionProposalResult;
-import com.ledgerly.ledger.ActionProposalService;
 import com.ledgerly.ledger.InvalidLedgerRequestException;
 import com.ledgerly.security.AuthenticatedClient;
 import jakarta.validation.Valid;

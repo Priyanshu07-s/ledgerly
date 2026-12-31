@@ -1,7 +1,7 @@
-package com.ledgerly.ledger;
+package com.ledgerly.actions;
 
 /**
- * Thrown when an action proposal has already been confirmed/rejected/failed or targets invalid state.
+ * Thrown when an action proposal has already been decided or conflicts with current ledger state.
  */
 public class ActionProposalConflictException extends RuntimeException {
 

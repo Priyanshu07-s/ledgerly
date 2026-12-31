@@ -519,16 +519,27 @@ class RiskOutboxAndAsyncTest {
     }
 
     private void drainAsyncAndPoll(RiskOutboxConsumer consumer) {
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
+        long deadline = System.currentTimeMillis() + 15_000L;
+        while (System.currentTimeMillis() < deadline) {
+            consumer.processPendingBatch(100);
+            Integer remaining = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM outbox_events WHERE status = 'PENDING'",
+                Integer.class
+            );
+            if (remaining != null && remaining == 0) {
+                return;
+            }
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return;
+            }
         }
-        consumer.processPendingBatch(100);
     }
 
     private void waitUntilOutboxAttemptsAtLeast(long txId, int minAttempts) {
-        long deadline = System.currentTimeMillis() + 5_000L;
+        long deadline = System.currentTimeMillis() + 15_000L;
         while (System.currentTimeMillis() < deadline) {
             List<Integer> attempts = jdbcTemplate.queryForList(
                 "SELECT attempts FROM outbox_events WHERE aggregate_id = ? ORDER BY id DESC LIMIT 1",
