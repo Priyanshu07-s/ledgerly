@@ -20,6 +20,8 @@ import com.ledgerly.ledger.ReverseTransactionCommand;
 import com.ledgerly.ledger.TransactionResult;
 import com.ledgerly.ledger.TransactionStatus;
 import com.ledgerly.ledger.TransferCommand;
+import com.ledgerly.security.UserRepository;
+import com.ledgerly.support.TestAuthClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -54,6 +56,9 @@ class LedgerServiceTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private UserRepository userRepository;
+
     @MockitoSpyBean
     private OutboxService outboxService;
 
@@ -64,6 +69,7 @@ class LedgerServiceTest {
 
     @Test
     void createsAccountWithZeroCachedBalanceAndAuditRow() {
+        TestAuthClient.ensureClientUser(userRepository, "client-a");
         String reqId = "req-" + UUID.randomUUID();
         AccountResult created = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-a", "client-a", reqId)
@@ -210,7 +216,9 @@ class LedgerServiceTest {
     @Test
     void rejectsInvalidTransfersAndStoresNothingSoSameKeyCanRetry() {
         AccountResult usdA = createUsdWallet("client-1");
+        TestAuthClient.ensureClientUser(userRepository, "client2", "client-2");
         AccountResult usdB = createUsdWallet("client-2");
+        TestAuthClient.ensureClientUser(userRepository, "client-3");
         AccountResult eurAccount = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "EUR", "client-3", "client-3", null)
         );
@@ -577,6 +585,7 @@ class LedgerServiceTest {
     }
 
     private AccountResult createUsdWallet(String ownerClientId) {
+        TestAuthClient.ensureClientUser(userRepository, ownerClientId);
         return ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", ownerClientId, ownerClientId, null)
         );

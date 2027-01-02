@@ -322,6 +322,8 @@ class AssistantActionProposalIntegrationTest {
             httpClient, objectMapper, port, "admin", TestSecurityCredentials.ADMIN_PASSWORD
         );
 
+        TestAuthClient.ensureClientUser(userRepository, "cc-alice");
+        TestAuthClient.ensureClientUser(userRepository, "cc-bob");
         AccountResult alice = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "cc-alice", "admin", "cc-a")
         );
@@ -397,6 +399,8 @@ class AssistantActionProposalIntegrationTest {
             httpClient, objectMapper, port, "admin", TestSecurityCredentials.ADMIN_PASSWORD
         );
 
+        TestAuthClient.ensureClientUser(userRepository, "edge-alice");
+        TestAuthClient.ensureClientUser(userRepository, "edge-bob");
         AccountResult alice = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "edge-alice", "admin", "e-a")
         );
@@ -492,6 +496,7 @@ class AssistantActionProposalIntegrationTest {
         assertThat(loadProposalErrorMessage(frzProposalId)).isEqualTo("Target account is already frozen");
 
         // 4. Failure mid-execution rolls back ledger mutation completely, never leaves CONFIRMING, records FAILED with fixed message
+        TestAuthClient.ensureClientUser(userRepository, "edge-carol");
         AccountResult carol = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "edge-carol", "admin", "e-c")
         );

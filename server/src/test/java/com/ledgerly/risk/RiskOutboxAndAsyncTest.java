@@ -10,6 +10,7 @@ import com.ledgerly.ledger.LedgerService;
 import com.ledgerly.ledger.OutboxService;
 import com.ledgerly.ledger.TransactionResult;
 import com.ledgerly.ledger.TransferCommand;
+import com.ledgerly.security.UserRepository;
 import com.ledgerly.support.TestAuthClient;
 import com.ledgerly.support.TestSecurityCredentials;
 import org.junit.jupiter.api.AfterEach;
@@ -99,6 +100,9 @@ class RiskOutboxAndAsyncTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private UserRepository userRepository;
+
     @MockitoSpyBean
     private RiskScoringService riskScoringService;
 
@@ -114,6 +118,7 @@ class RiskOutboxAndAsyncTest {
 
     @Test
     void rolledBackTransferProducesNoOutboxEventOrAssessment() {
+        TestAuthClient.ensureClientUser(userRepository, "client-default");
         AccountResult emptyWallet = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-default", "admin-seed", "req-rb-1")
         );
@@ -146,6 +151,7 @@ class RiskOutboxAndAsyncTest {
             httpClient, objectMapper, port, "admin", TestSecurityCredentials.ADMIN_PASSWORD
         );
 
+        TestAuthClient.ensureClientUser(userRepository, "admin-seed");
         AccountResult src = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin-seed", "admin-seed", "req-fc-1")
         );
@@ -233,6 +239,7 @@ class RiskOutboxAndAsyncTest {
 
     @Test
     void exhaustedRetriesTransitionOutboxEventToFailedWithoutAffectingLedger() {
+        TestAuthClient.ensureClientUser(userRepository, "admin-seed");
         AccountResult src = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin-seed", "admin-seed", "req-ex-1")
         );
@@ -282,6 +289,7 @@ class RiskOutboxAndAsyncTest {
 
     @Test
     void concurrentWorkersProcessEventsSafelyAndNeverCreateTwoAssessmentsForOneTransaction() throws Exception {
+        TestAuthClient.ensureClientUser(userRepository, "admin-seed");
         AccountResult src = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin-seed", "admin-seed", "req-cw-1")
         );
@@ -378,10 +386,10 @@ class RiskOutboxAndAsyncTest {
     @Test
     void adminCanListFailedOutboxEventsAndAuditRequeue() throws Exception {
         AccountResult src = ledgerService.createAccount(
-            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin", "admin", "req-req-1")
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-1", "admin", "req-req-1")
         );
         AccountResult dst = ledgerService.createAccount(
-            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin", "admin", "req-req-2")
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-1", "admin", "req-req-2")
         );
         drainAsyncAndPoll(outboxConsumer);
 

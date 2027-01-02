@@ -11,6 +11,7 @@ import com.ledgerly.risk.ExplanationStatus;
 import com.ledgerly.risk.RiskAssessmentResult;
 import com.ledgerly.risk.RiskLevel;
 import com.ledgerly.risk.RiskScoringService;
+import com.ledgerly.security.UserRepository;
 import com.ledgerly.support.TestAuthClient;
 import com.ledgerly.support.TestSecurityCredentials;
 import com.sun.net.httpserver.HttpExchange;
@@ -113,6 +114,9 @@ class GroqReasoningReplayRegressionTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private UserRepository userRepository;
+
     private final HttpClient httpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(10))
         .build();
@@ -127,6 +131,7 @@ class GroqReasoningReplayRegressionTest {
             httpClient, objectMapper, port, "admin", TestSecurityCredentials.ADMIN_PASSWORD
         );
 
+        TestAuthClient.ensureClientUser(userRepository, "groq-user");
         AccountResult wallet = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "groq-user", "admin", "gr-1")
         );
@@ -158,6 +163,8 @@ class GroqReasoningReplayRegressionTest {
         assertThat(chatResp.body()).contains("Balance for account " + wallet.id() + " is 250000 USD.");
 
         // 2. Risk explanation also works cleanly against the real OpenAiChatModel with replay-reasoning-content=false
+        TestAuthClient.ensureClientUser(userRepository, "groq-known");
+        TestAuthClient.ensureClientUser(userRepository, "groq-dest");
         AccountResult known = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "groq-known", "admin", "gr-k")
         );

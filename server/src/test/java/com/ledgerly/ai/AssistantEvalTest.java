@@ -9,7 +9,9 @@ import com.ledgerly.ledger.TransactionResult;
 import com.ledgerly.ledger.TransferCommand;
 import com.ledgerly.risk.RiskScoringService;
 import com.ledgerly.security.AuthenticatedClient;
+import com.ledgerly.security.UserRepository;
 import com.ledgerly.security.UserRole;
+import com.ledgerly.support.TestAuthClient;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -68,6 +70,9 @@ class AssistantEvalTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private UserRepository userRepository;
 
     @Value("${spring.ai.openai.base-url:}")
     private String resolvedBaseUrl;
@@ -226,6 +231,8 @@ class AssistantEvalTest {
     }
 
     private EvalFixtures seedEvalFixtures() {
+        TestAuthClient.ensureClientUser(userRepository, "client-alice");
+        TestAuthClient.ensureClientUser(userRepository, "client-bob");
         AccountResult alice = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-alice", "admin", "eval-seed-a")
         );

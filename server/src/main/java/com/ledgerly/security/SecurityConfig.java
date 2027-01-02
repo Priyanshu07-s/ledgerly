@@ -120,6 +120,7 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/users/clients").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/accounts").hasAnyRole("ADMIN", "ANALYST", "CLIENT")
                 .requestMatchers(HttpMethod.POST, "/api/accounts").hasAnyRole("ADMIN", "CLIENT")
                 .requestMatchers(HttpMethod.GET, "/api/transactions", "/api/transactions/*").hasAnyRole("ADMIN", "ANALYST", "CLIENT")

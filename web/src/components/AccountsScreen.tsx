@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createAccount, freezeAccount, listAccounts, unfreezeAccount } from '../api/client';
-import type { AccountResult, AccountStatus, AccountType, AuthSession, PageResponse } from '../types';
+import { createAccount, freezeAccount, listAccounts, listClientUsers, unfreezeAccount } from '../api/client';
+import type {
+  AccountResult,
+  AccountStatus,
+  AccountType,
+  AuthSession,
+  ClientUserSummary,
+  PageResponse,
+} from '../types';
 import { formatMinorUnits } from '../utils/money';
 import { StatusBanner, bannerFromError, type BannerState } from './StatusBanner';
 
@@ -25,9 +32,26 @@ export function AccountsScreen({ session, onAuthExpired }: AccountsScreenProps) 
   const [createType, setCreateType] = useState<AccountType>('CUSTOMER_WALLET');
   const [createCurrency, setCreateCurrency] = useState('USD');
   const [createOwner, setCreateOwner] = useState('');
+  const [clientUsers, setClientUsers] = useState<ClientUserSummary[]>([]);
+  const [loadingClients, setLoadingClients] = useState(false);
   const [creating, setCreating] = useState(false);
   const createInFlightRef = useRef(false);
   const [busyAccountId, setBusyAccountId] = useState<number | null>(null);
+
+  const loadClientUsers = useCallback(async () => {
+    if (!isAdmin) {
+      return;
+    }
+    setLoadingClients(true);
+    try {
+      const users = await listClientUsers(session.accessToken, onAuthExpired);
+      setClientUsers(users);
+    } catch (err) {
+      setBanner((prev) => prev ?? bannerFromError(err));
+    } finally {
+      setLoadingClients(false);
+    }
+  }, [isAdmin, session.accessToken, onAuthExpired]);
 
   const loadAccounts = useCallback(async () => {
     setLoading(true);
@@ -55,6 +79,14 @@ export function AccountsScreen({ session, onAuthExpired }: AccountsScreenProps) 
     void loadAccounts();
   }, [loadAccounts]);
 
+  useEffect(() => {
+    if (isAdmin) {
+      void loadClientUsers();
+    } else {
+      setClientUsers([]);
+    }
+  }, [isAdmin, loadClientUsers]);
+
   async function handleCreateAccount(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (createInFlightRef.current) {
@@ -63,6 +95,10 @@ export function AccountsScreen({ session, onAuthExpired }: AccountsScreenProps) 
     const currency = createCurrency.trim().toUpperCase();
     if (!/^[A-Z]{3}$/.test(currency)) {
       setBanner({ kind: 'error', message: 'Currency must be a 3-letter uppercase ISO code (e.g. USD).' });
+      return;
+    }
+    if (isAdmin && !createOwner) {
+      setBanner({ kind: 'error', message: 'Please select an existing client user as account owner.' });
       return;
     }
 
@@ -75,7 +111,7 @@ export function AccountsScreen({ session, onAuthExpired }: AccountsScreenProps) 
         {
           accountType: createType,
           currency,
-          ownerClientId: isAdmin && createOwner.trim() ? createOwner.trim() : undefined,
+          ownerClientId: isAdmin ? createOwner : undefined,
         },
         onAuthExpired
       );
@@ -120,7 +156,17 @@ export function AccountsScreen({ session, onAuthExpired }: AccountsScreenProps) 
     <div className="screen-stack">
       <div className="screen-header">
         <h2>Accounts</h2>
-        <button type="button" className="btn btn-secondary" onClick={() => void loadAccounts()} disabled={loading}>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => {
+            void loadAccounts();
+            if (isAdmin) {
+              void loadClientUsers();
+            }
+          }}
+          disabled={loading}
+        >
           Refresh
         </button>
       </div>
@@ -155,14 +201,25 @@ export function AccountsScreen({ session, onAuthExpired }: AccountsScreenProps) 
             </label>
             {isAdmin ? (
               <label className="field">
-                <span>Owner Client ID (optional)</span>
-                <input
-                  type="text"
+                <span>Owner Client</span>
+                <select
                   value={createOwner}
                   onChange={(e) => setCreateOwner(e.target.value)}
-                  placeholder="defaults to caller"
-                  disabled={creating}
-                />
+                  disabled={creating || loadingClients}
+                >
+                  <option value="">
+                    {loadingClients
+                      ? 'Loading client users...'
+                      : clientUsers.length === 0
+                      ? 'No client users available'
+                      : 'Select client user...'}
+                  </option>
+                  {clientUsers.map((client) => (
+                    <option key={client.id} value={client.clientId}>
+                      {client.username} ({client.clientId})
+                    </option>
+                  ))}
+                </select>
               </label>
             ) : null}
             <button type="submit" className="btn btn-primary" disabled={creating}>

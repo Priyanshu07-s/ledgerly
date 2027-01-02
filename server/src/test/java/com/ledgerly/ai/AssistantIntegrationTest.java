@@ -309,6 +309,7 @@ class AssistantIntegrationTest {
 
         // Also seed a HIGH risk tx from Alice to third-party carol so only Bob cannot see carol,
         // and Alice can read her own risk assessment without review queue info
+        TestAuthClient.ensureClientUser(userRepository, "scope-carol");
         AccountResult carolAcc = ledgerService.createAccount(
             new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "scope-carol", "scope-carol", "sc-1")
         );

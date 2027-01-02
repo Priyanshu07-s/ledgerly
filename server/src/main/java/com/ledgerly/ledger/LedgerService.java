@@ -3,6 +3,7 @@ package com.ledgerly.ledger;
 import com.ledgerly.audit.AuditRecordCommand;
 import com.ledgerly.audit.AuditService;
 import com.ledgerly.ledger.IdempotencyService.ClaimOutcome;
+import com.ledgerly.security.UserRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
@@ -50,17 +51,20 @@ public class LedgerService {
     private final AuditService auditService;
     private final IdempotencyService idempotencyService;
     private final OutboxService outboxService;
+    private final UserRepository userRepository;
 
     public LedgerService(
         JdbcTemplate jdbcTemplate,
         AuditService auditService,
         IdempotencyService idempotencyService,
-        OutboxService outboxService
+        OutboxService outboxService,
+        UserRepository userRepository
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.auditService = auditService;
         this.idempotencyService = idempotencyService;
         this.outboxService = outboxService;
+        this.userRepository = userRepository;
     }
 
     @Transactional
@@ -390,6 +394,11 @@ public class LedgerService {
         }
         requireIdentifier(command.ownerClientId(), "ownerClientId", MAX_CLIENT_ID_LENGTH);
         requireIdentifier(command.actor(), "actor", MAX_CLIENT_ID_LENGTH);
+        if (!userRepository.existsEnabledClientByClientId(command.ownerClientId())) {
+            throw new InvalidLedgerRequestException(
+                "Unknown or non-client ownerClientId: account owner must be an existing enabled CLIENT user"
+            );
+        }
     }
 
     private void validateTransferCommand(TransferCommand command) {

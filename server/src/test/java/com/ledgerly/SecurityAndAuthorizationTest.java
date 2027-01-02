@@ -5,6 +5,7 @@ import com.ledgerly.ledger.AccountStatus;
 import com.ledgerly.ledger.AccountType;
 import com.ledgerly.ledger.LedgerConstants;
 import com.ledgerly.ledger.TransactionResult;
+import com.ledgerly.security.ClientUserSummary;
 import com.ledgerly.security.UserRepository;
 import com.ledgerly.security.UserRole;
 import com.ledgerly.support.TestAuthClient;
@@ -29,6 +30,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import javax.crypto.SecretKey;
@@ -44,6 +46,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -418,6 +421,87 @@ class SecurityAndAuthorizationTest {
             Map.of("username", "admin", "password", TestSecurityCredentials.ADMIN_PASSWORD)
         );
         assertThat(nextWindowLogin.statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    @Order(5)
+    void accountCreationRequiresExistingEnabledClientAndAdminClientDirectoryExposesNoPasswordData() throws Exception {
+        String adminToken = TestAuthClient.loginForToken(
+            httpClient, objectMapper, port, "admin", TestSecurityCredentials.ADMIN_PASSWORD
+        );
+        String analystToken = TestAuthClient.loginForToken(
+            httpClient, objectMapper, port, "analyst", TestSecurityCredentials.ANALYST_PASSWORD
+        );
+        String client1Token = TestAuthClient.loginForToken(
+            httpClient, objectMapper, port, "client", TestSecurityCredentials.CLIENT_PASSWORD
+        );
+
+        userRepository.upsertUser(
+            "disabled-client", "disabled-client-id", passwordEncoder.encode("pass-disabled"), UserRole.CLIENT
+        );
+        jdbcTemplate.update("UPDATE users SET enabled = FALSE WHERE client_id = ?", "disabled-client-id");
+
+        // Directory endpoint: ADMIN-only and zero password data exposed
+        assertThat(get("/api/users/clients", null).statusCode()).isEqualTo(401);
+        assertThat(get("/api/users/clients", client1Token).statusCode()).isEqualTo(403);
+        assertThat(get("/api/users/clients", analystToken).statusCode()).isEqualTo(403);
+
+        HttpResponse<String> dirResp = get("/api/users/clients", adminToken);
+        assertThat(dirResp.statusCode()).isEqualTo(200);
+        assertThat(dirResp.body().toLowerCase()).doesNotContain("password");
+        assertThat(dirResp.body()).doesNotContain("$2");
+
+        List<ClientUserSummary> clients = objectMapper.readValue(dirResp.body(), new TypeReference<>() {});
+        assertThat(clients)
+            .extracting(ClientUserSummary::clientId)
+            .contains("client-1")
+            .doesNotContain("admin", "analyst", "system", "disabled-client-id");
+        assertThat(clients).allMatch(ClientUserSummary::enabled);
+
+        long accountsBefore = tableCount("accounts");
+        long balancesBefore = tableCount("account_balances");
+        long auditBefore = tableCount("audit_log");
+
+        // ADMIN must specify an existing enabled CLIENT ownerClientId
+        List<Map<String, Object>> invalidPayloads = List.of(
+            Map.of("accountType", "CUSTOMER_WALLET", "currency", "USD"),
+            Map.of("accountType", "CUSTOMER_WALLET", "currency", "USD", "ownerClientId", "typo-nobody"),
+            Map.of("accountType", "CUSTOMER_WALLET", "currency", "USD", "ownerClientId", "admin"),
+            Map.of("accountType", "CUSTOMER_WALLET", "currency", "USD", "ownerClientId", "analyst"),
+            Map.of("accountType", "CUSTOMER_WALLET", "currency", "USD", "ownerClientId", "system"),
+            Map.of("accountType", "CUSTOMER_WALLET", "currency", "USD", "ownerClientId", "disabled-client-id")
+        );
+
+        for (Map<String, Object> payload : invalidPayloads) {
+            HttpResponse<String> badResp = postJson(
+                "/api/accounts",
+                Map.of("Authorization", "Bearer " + adminToken),
+                payload
+            );
+            assertThat(badResp.statusCode()).isEqualTo(400);
+            Map<String, Object> errBody = objectMapper.readValue(badResp.body(), new TypeReference<>() {});
+            assertThat(errBody).containsEntry("code", "INVALID_REQUEST");
+        }
+
+        assertThat(tableCount("accounts")).isEqualTo(accountsBefore);
+        assertThat(tableCount("account_balances")).isEqualTo(balancesBefore);
+        assertThat(tableCount("audit_log")).isEqualTo(auditBefore);
+
+        // Valid existing CLIENT succeeds for ADMIN and system funding account remains intact
+        HttpResponse<String> validResp = postJson(
+            "/api/accounts",
+            Map.of("Authorization", "Bearer " + adminToken),
+            Map.of("accountType", "CUSTOMER_WALLET", "currency", "USD", "ownerClientId", "client-1")
+        );
+        assertThat(validResp.statusCode()).isEqualTo(201);
+        AccountResult created = objectMapper.readValue(validResp.body(), AccountResult.class);
+        assertThat(created.ownerClientId()).isEqualTo("client-1");
+
+        HttpResponse<String> systemBalResp = get(
+            "/api/accounts/" + LedgerConstants.SYSTEM_FUNDING_ACCOUNT_ID + "/balance",
+            adminToken
+        );
+        assertThat(systemBalResp.statusCode()).isEqualTo(200);
     }
 
     static final class MutableClock extends Clock {

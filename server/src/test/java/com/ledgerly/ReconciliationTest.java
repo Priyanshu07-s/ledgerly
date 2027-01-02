@@ -10,6 +10,7 @@ import com.ledgerly.ledger.ReconciliationReport.UnbalancedTransaction;
 import com.ledgerly.ledger.ReconciliationScheduler;
 import com.ledgerly.ledger.ReconciliationSchedulerConfig;
 import com.ledgerly.ledger.TransactionResult;
+import com.ledgerly.security.UserRepository;
 import com.ledgerly.support.TestAuthClient;
 import com.ledgerly.support.TestDatabaseGuard;
 import com.ledgerly.support.TestSecurityCredentials;
@@ -69,6 +70,9 @@ class ReconciliationTest {
 
     @Autowired
     private ApplicationContext applicationContext;
+
+    @Autowired
+    private UserRepository userRepository;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
         .version(HttpClient.Version.HTTP_2)
@@ -419,6 +423,7 @@ class ReconciliationTest {
     }
 
     private AccountResult createUsdWallet(String adminToken, String ownerClientId) throws Exception {
+        TestAuthClient.ensureClientUser(userRepository, ownerClientId);
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/accounts"))
             .timeout(Duration.ofSeconds(30))

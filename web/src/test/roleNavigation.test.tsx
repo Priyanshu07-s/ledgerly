@@ -137,6 +137,9 @@ describe('role-aware navigation, in-memory JWT, expired login, and rate-limit st
         }
         return jsonResponse({ code: 'UNAUTHORIZED', message: 'Expired' }, 401);
       }
+      if (url.endsWith('/api/users/clients')) {
+        return jsonResponse([{ id: 3, username: 'client', clientId: 'client-1', enabled: true }]);
+      }
       throw new Error(`Unexpected URL: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);

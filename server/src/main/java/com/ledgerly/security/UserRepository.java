@@ -22,6 +22,14 @@ public class UserRepository {
         rs.getBoolean("enabled")
     );
 
+    private static final RowMapper<ClientUserSummary> CLIENT_SUMMARY_ROW_MAPPER = (rs, rowNum) ->
+        new ClientUserSummary(
+            rs.getLong("id"),
+            rs.getString("username"),
+            rs.getString("client_id"),
+            rs.getBoolean("enabled")
+        );
+
     private final JdbcTemplate jdbcTemplate;
 
     public UserRepository(JdbcTemplate jdbcTemplate) {
@@ -64,5 +72,33 @@ public class UserRepository {
             throw new IllegalStateException("Failed to upsert user " + username);
         }
         return saved;
+    }
+
+    public boolean existsEnabledClientByClientId(String clientId) {
+        Integer count = jdbcTemplate.queryForObject(
+            """
+            SELECT COUNT(*)
+              FROM users
+             WHERE client_id = ?
+               AND role = 'CLIENT'
+               AND enabled = TRUE
+            """,
+            Integer.class,
+            clientId
+        );
+        return count != null && count > 0;
+    }
+
+    public List<ClientUserSummary> listEnabledClientUsers() {
+        return jdbcTemplate.query(
+            """
+            SELECT id, username, client_id, enabled
+              FROM users
+             WHERE role = 'CLIENT'
+               AND enabled = TRUE
+             ORDER BY client_id ASC, id ASC
+            """,
+            CLIENT_SUMMARY_ROW_MAPPER
+        );
     }
 }

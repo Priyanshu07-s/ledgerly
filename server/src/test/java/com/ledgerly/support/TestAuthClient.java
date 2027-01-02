@@ -57,4 +57,14 @@ public final class TestAuthClient {
         userRepository.upsertUser(username, clientId, passwordEncoder.encode(rawPassword), role);
         return loginForToken(httpClient, objectMapper, port, username, rawPassword);
     }
+
+    public static void ensureClientUser(UserRepository userRepository, String clientId) {
+        ensureClientUser(userRepository, clientId, clientId);
+    }
+
+    public static void ensureClientUser(UserRepository userRepository, String username, String clientId) {
+        if (!userRepository.existsEnabledClientByClientId(clientId)) {
+            userRepository.upsertUser(username, clientId, "{test-placeholder}", UserRole.CLIENT);
+        }
+    }
 }

@@ -200,6 +200,9 @@ public class LedgerController {
 
     private String resolveTargetOwner(AuthenticatedClient caller, String requestedOwner) {
         if (requestedOwner == null) {
+            if (caller.role() == UserRole.ADMIN) {
+                throw new InvalidLedgerRequestException("ownerClientId is required when ADMIN creates an account");
+            }
             return caller.clientId();
         }
         if (requestedOwner.isBlank()) {

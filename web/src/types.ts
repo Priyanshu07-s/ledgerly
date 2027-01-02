@@ -9,6 +9,13 @@ export interface AuthSession {
   role: UserRole;
 }
 
+export interface ClientUserSummary {
+  id: number;
+  username: string;
+  clientId: string;
+  enabled: boolean;
+}
+
 export type AccountType = 'ASSET' | 'LIABILITY' | 'CUSTOMER_WALLET';
 export type AccountStatus = 'ACTIVE' | 'FROZEN';
 

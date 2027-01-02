@@ -5,6 +5,7 @@ import type {
   ActionProposalResult,
   ApiErrorBody,
   AuthSession,
+  ClientUserSummary,
   PageResponse,
   ReconciliationReport,
   ReviewItemResult,
@@ -164,6 +165,16 @@ export function listAccounts(
   }
   const qs = search.toString();
   return apiRequest<PageResponse<AccountResult>>(`/api/accounts${qs ? `?${qs}` : ''}`, {
+    token,
+    onAuthExpired,
+  });
+}
+
+export function listClientUsers(
+  token: string,
+  onAuthExpired?: AuthExpiredHandler
+): Promise<ClientUserSummary[]> {
+  return apiRequest<ClientUserSummary[]>('/api/users/clients', {
     token,
     onAuthExpired,
   });

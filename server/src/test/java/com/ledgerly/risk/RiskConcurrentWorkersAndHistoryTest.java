@@ -74,10 +74,10 @@ class RiskConcurrentWorkersAndHistoryTest {
     @Test
     void concurrentWorkersStartOnlyWhenAllEventsArePendingWithAsyncAndSchedulerDisabled() throws Exception {
         AccountResult src = ledgerService.createAccount(
-            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin", "admin", "req-np-1")
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-1", "admin", "req-np-1")
         );
         AccountResult dst = ledgerService.createAccount(
-            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin", "admin", "req-np-2")
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-1", "admin", "req-np-2")
         );
 
         ledgerService.transfer(new TransferCommand(
@@ -165,10 +165,10 @@ class RiskConcurrentWorkersAndHistoryTest {
     @Test
     void twentyConcurrentTransfersFromOneAccountRecordExactVelocitiesOneToTwentyAndRescoreIdentically() throws Exception {
         AccountResult src = ledgerService.createAccount(
-            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin", "admin", "req-v20-1")
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-1", "admin", "req-v20-1")
         );
         AccountResult dst = ledgerService.createAccount(
-            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin", "admin", "req-v20-2")
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-1", "admin", "req-v20-2")
         );
 
         ledgerService.transfer(new TransferCommand(
@@ -258,10 +258,10 @@ class RiskConcurrentWorkersAndHistoryTest {
     @Test
     void reversalNeverCreatesReviewItemEvenForHighRiskOriginalOrDirectScoring() {
         AccountResult src = ledgerService.createAccount(
-            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin", "admin", "req-rev-1")
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-1", "admin", "req-rev-1")
         );
         AccountResult dst = ledgerService.createAccount(
-            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin", "admin", "req-rev-2")
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-1", "admin", "req-rev-2")
         );
 
         ledgerService.transfer(new TransferCommand(
@@ -276,7 +276,7 @@ class RiskConcurrentWorkersAndHistoryTest {
 
         // Give dst a small outgoing history (~$20) before 02:00Z so a $5,000 debit on reversal would have extreme z-score
         AccountResult merchant = ledgerService.createAccount(
-            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "admin", "admin", "req-rev-5")
+            new CreateAccountCommand(AccountType.CUSTOMER_WALLET, "USD", "client-1", "admin", "req-rev-5")
         );
         for (int i = 0; i < 4; i++) {
             TransactionResult dstHist = ledgerService.transfer(new TransferCommand(
