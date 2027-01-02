@@ -81,37 +81,37 @@ All numbers below come directly from test output in this repository. No unmeasur
 
 ---
 
-## Milestone 6 Measurements (Templates — Pending Local Execution)
+## Milestone 6 Local Measurements
 
-> Fill these sections with the exact numbers printed by each command on your target run. Do not estimate or extrapolate unmeasured values.
+> All values below are **local measurements** taken on the developer machine with the Spring Boot server and PostgreSQL running on the same host (not production traffic or a multi-host setup). Live assistant evaluation remains pending local execution.
 
-### 1. HTTP Transfer Latency & Throughput (`-Pperf`, `ledgerly_test`)
+### 1. HTTP Transfer Latency & Throughput (`-Pperf`, `ledgerly_test` — Local Measurements)
 
-- **Date:** `<YYYY-MM-DD>`
-- **Commit:** `<git rev-parse --short HEAD>`
-- **Method:** `.\mvnw.cmd test -Pperf` in `server/` (`TransferPerfTest`, Spring profile `test`, random local HTTP port against local PostgreSQL `ledgerly_test`; `50` warm-up transfers excluded before timed levels; balances and `ReconciliationService#reconcile` verified afterwards)
-- **Machine:** `<OS, CPU / logical processors, RAM>`
-- **Connection Pool Size:** `HikariCP maximumPoolSize = <printed hikariPoolSize>`
+- **Date:** `2027-01-02`
+- **Commit:** `c977d7e`
+- **Method:** `.\mvnw.cmd test -Pperf` in `server/` (`TransferPerfTest`, Spring profile `test`, random local HTTP port against local PostgreSQL `19.0` `ledgerly_test` on the same machine; `50` warm-up transfers excluded before timed levels; 3 runs summarized as **median (min–max)**)
+- **Machine:** `Windows 11`, `AMD Ryzen 3 5300U` (`4` cores, `8` logical processors), `7 GB RAM`, `Java 25.0.1`, local PostgreSQL `19.0`
+- **Connection Pool Size:** `HikariCP maximumPoolSize = 10`
 
-| Concurrency | Warm-up (excluded) | Requests | Errors | Wall Time (ms) | Throughput (req/s) | p50 (ms) | p95 (ms) | p99 (ms) |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `1` | `50` | `200` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` |
-| `10` | `50` | `300` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` |
-| `50` | `50` | `500` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` |
+| Concurrency | Warm-up (excluded) | Requests | Errors (all 3 runs) | Throughput (req/s) | p50 ms (median, min–max) | p95 ms (median, min–max) | p99 ms (median, min–max) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| `1` | `50` | `200` | `0` | `28.01` | `37.71` (`30.94–59.02`) | `56.70` (`46.21–82.73`) | `68.90` (`54.06–91.93`) |
+| `10` | `50` | `300` | `0` | `120.60` | `67.32` (`46.79–106.23`) | `167.67` (`129.96–344.29`) | `468.66` (`423.16–609.04`) |
+| `50` | `50` | `500` | `0` | `177.00` | `247.63` (`159.71–312.24`) | `449.53` (`276.19–540.23`) | `581.30` (`411.54–698.13`) |
 
-- **Post-run Balance & Reconciliation Check:** `<pending>`
+- **Result note:** `0` errors across all runs; post-run wallet balances, system funding account balance, double-entry conservation, and reconciliation passed in each run.
 
-### 2. Packaged Jar Process Memory (`-Xmx300m`, `ledgerly_dev`)
+### 2. Packaged Jar Process Memory (`-Xmx300m`, `ledgerly_dev` — Local Measurement)
 
-- **Date:** `<YYYY-MM-DD>`
-- **Commit:** `<git rev-parse --short HEAD>`
-- **Method:** `.\scripts\measure-memory.ps1` from repository root (builds executable jar with `.\mvnw.cmd -DskipTests package`, runs `java -Xmx300m -jar ...` against local PostgreSQL `ledgerly_dev`, samples OS process memory via `Get-Process` before and after a short authenticated HTTP load of 30 transfers + reads + reconciliation)
-- **Machine:** `<OS, CPU / logical processors, RAM, Java version>`
+- **Date:** `2027-01-02`
+- **Commit:** `c977d7e`
+- **Method:** `.\scripts\measure-memory.ps1` from repository root (executable jar started with `-Xmx300m` against local PostgreSQL `19.0` `ledgerly_dev` on the same machine; total process Working Set sampled via `Get-Process` after startup and after `30` transfers plus account/transaction reads and reconciliation)
+- **Machine:** `Windows 11`, `AMD Ryzen 3 5300U` (`4` cores, `8` logical processors), `7 GB RAM`, `Java 25.0.1`, local PostgreSQL `19.0`
 
-| Phase | Working Set / RSS (MiB) | Private Memory (MiB) | Peak Working Set (MiB) | Heap Used (MiB) | Heap Committed (MiB) |
-|---|---:|---:|---:|---:|---:|
-| After startup | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` |
-| After short load | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` |
+| Phase | Working Set / RSS (MiB) | Peak Working Set (MiB) |
+|---|---:|---:|
+| After startup | `284.14` | — |
+| After short load (`30` transfers + reads + reconciliation) | `309.77` | `328.55` |
 
 ### 3. Live Assistant Evaluation (`-Passistant-eval`, 20 Scripted Questions)
 
