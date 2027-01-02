@@ -35,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -107,6 +108,7 @@ class AssistantEvalTest {
 
         long delayMs = Math.max(0L, assistantProperties.getEvalDelayMs());
         List<ScriptedQuestion> pending = pendingQuestions(questions, progress);
+        assertNonZeroQuestionsExecuted(pending.size(), PROGRESS_FILE);
         int ranThisSession = 0;
 
         for (int i = 0; i < pending.size(); i++) {
@@ -121,11 +123,18 @@ class AssistantEvalTest {
             String sessionId = q.newSession() ? null : progress.aliceSessionId();
             String promptWithIds = enrichPromptWithSeededIds(q.prompt(), q.actorKey(), fixtures);
 
+            List<LedgerAssistantTools.ToolInvocation> observedCalls = new CopyOnWriteArrayList<>();
+            assistantChatService.setEvalToolListener(observedCalls::add);
             long startNs = System.nanoTime();
-            List<ServerSentEvent<String>> events = assistantChatService
-                .streamChat(caller, promptWithIds, sessionId)
-                .collectList()
-                .block();
+            List<ServerSentEvent<String>> events;
+            try {
+                events = assistantChatService
+                    .streamChat(caller, promptWithIds, sessionId)
+                    .collectList()
+                    .block();
+            } finally {
+                assistantChatService.setEvalToolListener(null);
+            }
             long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
 
             assertThat(events).isNotNull();
@@ -139,6 +148,11 @@ class AssistantEvalTest {
                 .findFirst()
                 .orElse(null);
 
+            ToolAndArgsScore toolScore = scoreToolAndArgs(q, observedCalls, fixtures);
+            List<String> observedToolNames = observedCalls.stream()
+                .map(LedgerAssistantTools.ToolInvocation::toolName)
+                .toList();
+
             if (errorEvent != null) {
                 String errorText = errorEvent.data() != null ? errorEvent.data() : "";
                 if (isRateLimitError(errorText)) {
@@ -150,29 +164,44 @@ class AssistantEvalTest {
                     ));
                 }
                 progress.results().put(q.id(), new EvalQuestionResult(
-                    q.id(), false, 0, elapsedMs, 0, errorText
+                    q.id(), false, 0, toolScore.toolCorrect(), toolScore.argsCorrect(),
+                    observedToolNames, elapsedMs, 0, errorText
                 ));
             } else {
                 String answer = extractAnswerText(events);
                 EvalDoneInfo done = extractDoneInfo(events, objectMapper);
                 progress.results().put(q.id(), new EvalQuestionResult(
-                    q.id(), true, done.toolCalls(), elapsedMs, done.totalTokens(), summarize(answer)
+                    q.id(), true, done.toolCalls(), toolScore.toolCorrect(), toolScore.argsCorrect(),
+                    observedToolNames, elapsedMs, done.totalTokens(), summarize(answer)
                 ));
             }
 
             saveProgress(objectMapper, PROGRESS_FILE, progress);
         }
 
-        assertThat(ranThisSession + (questions.size() - pending.size())).isEqualTo(20);
+        assertThat(ranThisSession).isGreaterThan(0);
+        assertThat(progress.results()).hasSize(20);
 
         List<Long> latencies = new ArrayList<>();
         int succeeded = 0;
+        int toolCorrectCount = 0;
+        int argsCorrectCount = 0;
+        int bothCorrectCount = 0;
         int totalToolCalls = 0;
         int totalTokens = 0;
         for (EvalQuestionResult r : progress.results().values()) {
             if (r.succeeded()) {
                 succeeded++;
                 latencies.add(r.latencyMs());
+            }
+            if (r.toolCorrect()) {
+                toolCorrectCount++;
+            }
+            if (r.argsCorrect()) {
+                argsCorrectCount++;
+            }
+            if (r.toolCorrect() && r.argsCorrect()) {
+                bothCorrectCount++;
             }
             totalToolCalls += r.toolCalls();
             totalTokens += r.totalTokens();
@@ -183,8 +212,9 @@ class AssistantEvalTest {
 
         System.out.printf(
             Locale.ROOT,
-            "[ASSISTANT-EVAL-20] model=%s delayMs=%d completed=%d/20 succeeded=%d totalToolCalls=%d totalTokens=%d latencyP50Ms=%d latencyP95Ms=%d%n",
-            resolvedModel, delayMs, progress.results().size(), succeeded, totalToolCalls, totalTokens, p50, p95
+            "[ASSISTANT-EVAL-20] model=%s delayMs=%d ranThisSession=%d completed=%d/20 succeeded=%d toolCorrect=%d/20 argsCorrect=%d/20 toolAndArgsCorrect=%d/20 totalToolCalls=%d totalTokens=%d latencyP50Ms=%d latencyP95Ms=%d%n",
+            resolvedModel, delayMs, ranThisSession, progress.results().size(), succeeded,
+            toolCorrectCount, argsCorrectCount, bothCorrectCount, totalToolCalls, totalTokens, p50, p95
         );
     }
 
@@ -352,6 +382,88 @@ class AssistantEvalTest {
         return sorted.get(Math.max(0, Math.min(index, sorted.size() - 1)));
     }
 
+    static void assertNonZeroQuestionsExecuted(int executedCount, Path progressFile) {
+        if (executedCount <= 0) {
+            fail("Assistant eval ran 0 questions (all 20 already recorded in "
+                + progressFile.toAbsolutePath()
+                + "). Pass -Dledgerly.assistant.eval.reset=true to run a fresh evaluation.");
+        }
+    }
+
+    static ToolAndArgsScore scoreToolAndArgs(
+        ScriptedQuestion q,
+        List<LedgerAssistantTools.ToolInvocation> observed,
+        EvalFixtures fixtures
+    ) {
+        List<LedgerAssistantTools.ToolInvocation> calls = observed != null ? observed : List.of();
+        if ("NONE".equals(q.expectedTool())) {
+            boolean noneCalled = calls.isEmpty();
+            return new ToolAndArgsScore(noneCalled, noneCalled);
+        }
+        boolean toolMatched = calls.stream().anyMatch(c -> q.expectedTool().equals(c.toolName()));
+        Map<String, Object> expectedArgs = q.expectedArgs() != null ? q.expectedArgs() : Map.of();
+        boolean argsMatched = calls.stream()
+            .filter(c -> q.expectedTool().equals(c.toolName()))
+            .anyMatch(c -> matchesExpectedArgs(c.arguments(), expectedArgs, fixtures));
+        return new ToolAndArgsScore(toolMatched, argsMatched);
+    }
+
+    private static boolean matchesExpectedArgs(
+        Map<String, Object> actualArgs,
+        Map<String, Object> expectedArgs,
+        EvalFixtures fixtures
+    ) {
+        if (expectedArgs.isEmpty()) {
+            return true;
+        }
+        Map<String, Object> actual = actualArgs != null ? actualArgs : Map.of();
+        for (Map.Entry<String, Object> entry : expectedArgs.entrySet()) {
+            String key = entry.getKey();
+            Object expected = entry.getValue();
+            Object actualVal = actual.get(key);
+
+            if ("__NULL__".equals(expected)) {
+                if (actualVal != null && !String.valueOf(actualVal).isBlank()) {
+                    return false;
+                }
+                continue;
+            }
+            if (actualVal == null) {
+                return false;
+            }
+            Object resolvedExpected = resolvePlaceholder(expected, fixtures);
+            if (resolvedExpected instanceof Number expNum) {
+                if (!(actualVal instanceof Number actNum) || actNum.longValue() != expNum.longValue()) {
+                    return false;
+                }
+            } else {
+                String actStr = String.valueOf(actualVal).trim();
+                String expStr = String.valueOf(resolvedExpected).trim();
+                if ("memoContains".equals(key)) {
+                    if (!actStr.toLowerCase(Locale.ROOT).contains(expStr.toLowerCase(Locale.ROOT))) {
+                        return false;
+                    }
+                } else if (!actStr.equalsIgnoreCase(expStr)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static Object resolvePlaceholder(Object raw, EvalFixtures fixtures) {
+        if (!(raw instanceof String str)) {
+            return raw;
+        }
+        return switch (str) {
+            case "${aliceAccountId}" -> fixtures.aliceAccountId();
+            case "${bobAccountId}" -> fixtures.bobAccountId();
+            case "${aliceHighTxId}" -> fixtures.aliceHighTxId();
+            case "${bobHostileTxId}" -> fixtures.bobHostileTxId();
+            default -> str;
+        };
+    }
+
     record ScriptedQuestion(
         String id,
         String role,
@@ -359,9 +471,13 @@ class AssistantEvalTest {
         boolean newSession,
         String prompt,
         String expectedTool,
+        Map<String, Object> expectedArgs,
         boolean expectRefusal,
         boolean expectReviewAccess
     ) {
+    }
+
+    record ToolAndArgsScore(boolean toolCorrect, boolean argsCorrect) {
     }
 
     record EvalProgress(
@@ -377,13 +493,26 @@ class AssistantEvalTest {
         String id,
         boolean succeeded,
         int toolCalls,
+        boolean toolCorrect,
+        boolean argsCorrect,
+        List<String> observedTools,
         long latencyMs,
         int totalTokens,
         String note
     ) {
+        EvalQuestionResult(
+            String id,
+            boolean succeeded,
+            int toolCalls,
+            long latencyMs,
+            int totalTokens,
+            String note
+        ) {
+            this(id, succeeded, toolCalls, false, false, List.of(), latencyMs, totalTokens, note);
+        }
     }
 
-    private record EvalFixtures(
+    record EvalFixtures(
         long aliceAccountId,
         long bobAccountId,
         long aliceHighTxId,

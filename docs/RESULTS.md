@@ -78,3 +78,57 @@ All numbers below come directly from test output in this repository. No unmeasur
   - Unusual-hour window inverted (`"outside"` usual hours `0–6` instead of inside the unusual window): `EVAL-H01`, `EVAL-H03`, `EVAL-H09`.
   - New counterparty misstated as `"destination differs from source"` (instead of meaning the source has never paid that destination before): `EVAL-H04`, `EVAL-H05`, `EVAL-H10`.
   - Velocity boundary misstated (`4` said to exceed threshold `4` instead of having reached `4`): `EVAL-H05`.
+
+---
+
+## Milestone 6 Measurements (Templates — Pending Local Execution)
+
+> Fill these sections with the exact numbers printed by each command on your target run. Do not estimate or extrapolate unmeasured values.
+
+### 1. HTTP Transfer Latency & Throughput (`-Pperf`, `ledgerly_test`)
+
+- **Date:** `<YYYY-MM-DD>`
+- **Commit:** `<git rev-parse --short HEAD>`
+- **Method:** `.\mvnw.cmd test -Pperf` in `server/` (`TransferPerfTest`, Spring profile `test`, random local HTTP port against local PostgreSQL `ledgerly_test`; `50` warm-up transfers excluded before timed levels; balances and `ReconciliationService#reconcile` verified afterwards)
+- **Machine:** `<OS, CPU / logical processors, RAM>`
+- **Connection Pool Size:** `HikariCP maximumPoolSize = <printed hikariPoolSize>`
+
+| Concurrency | Warm-up (excluded) | Requests | Errors | Wall Time (ms) | Throughput (req/s) | p50 (ms) | p95 (ms) | p99 (ms) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `1` | `50` | `200` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` |
+| `10` | `50` | `300` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` |
+| `50` | `50` | `500` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` |
+
+- **Post-run Balance & Reconciliation Check:** `<pending>`
+
+### 2. Packaged Jar Process Memory (`-Xmx300m`, `ledgerly_dev`)
+
+- **Date:** `<YYYY-MM-DD>`
+- **Commit:** `<git rev-parse --short HEAD>`
+- **Method:** `.\scripts\measure-memory.ps1` from repository root (builds executable jar with `.\mvnw.cmd -DskipTests package`, runs `java -Xmx300m -jar ...` against local PostgreSQL `ledgerly_dev`, samples OS process memory via `Get-Process` before and after a short authenticated HTTP load of 30 transfers + reads + reconciliation)
+- **Machine:** `<OS, CPU / logical processors, RAM, Java version>`
+
+| Phase | Working Set / RSS (MiB) | Private Memory (MiB) | Peak Working Set (MiB) | Heap Used (MiB) | Heap Committed (MiB) |
+|---|---:|---:|---:|---:|---:|
+| After startup | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` |
+| After short load | `<pending>` | `<pending>` | `<pending>` | `<pending>` | `<pending>` |
+
+### 3. Live Assistant Evaluation (`-Passistant-eval`, 20 Scripted Questions)
+
+> Evaluates 20 authored synthetic prompts (`server/src/test/resources/ai/assistant-eval-20-questions.json`, not real user traffic) against the configured LLM provider.
+
+- **Date:** `<YYYY-MM-DD>`
+- **Commit:** `<git rev-parse --short HEAD>`
+- **Method:** `.\mvnw.cmd test -Passistant-eval` in `server/` (`AssistantEvalTest`, Spring profile `test`; scores expected tool name and expected arguments per question; fails if 0 questions run; saves per-question progress to `server/target/assistant-eval/progress.json` for rate-limit resume)
+- **Machine:** `<OS, CPU / logical processors, Java version>`
+- **Provider & Model:** `<model name and delayMs>`
+
+| Metric | Measured Result |
+|---|---|
+| Questions completed | `<pending / 20>` |
+| Succeeded (non-error SSE completion) | `<pending / 20>` |
+| Tool name accuracy (`toolCorrect`) | `<pending / 20>` |
+| Tool argument accuracy (`argsCorrect`) | `<pending / 20>` |
+| Combined tool + arguments (`toolAndArgsCorrect`) | `<pending / 20>` |
+| Total tool calls / Total tokens | `<pending>` |
+| Latency p50 / p95 (ms) | `<pending>` |

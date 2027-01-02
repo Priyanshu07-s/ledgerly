@@ -22,7 +22,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <spring-ai.version>2.1.1</spring-ai.version>
         <groups/>
-        <excludedGroups>llm-eval,assistant-eval</excludedGroups>
+        <excludedGroups>llm-eval,assistant-eval,perf</excludedGroups>
     </properties>
 
     <dependencyManagement>
@@ -139,6 +139,13 @@
             <id>assistant-eval</id>
             <properties>
                 <groups>assistant-eval</groups>
+                <excludedGroups/>
+            </properties>
+        </profile>
+        <profile>
+            <id>perf</id>
+            <properties>
+                <groups>perf</groups>
                 <excludedGroups/>
             </properties>
         </profile>

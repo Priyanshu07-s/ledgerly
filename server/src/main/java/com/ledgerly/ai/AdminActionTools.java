@@ -15,6 +15,8 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.security.access.AccessDeniedException;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -65,6 +67,10 @@ public class AdminActionTools {
         @ToolParam(description = "Optional reason for freezing the account (max 500 chars).", required = false) String reason
     ) {
         sharedReadTools.beginToolCall("freezeAccount");
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("accountId", accountId);
+        args.put("reason", reason);
+        sharedReadTools.recordInvocation("freezeAccount", args);
         try {
             if (accountId <= 0) {
                 throw new IllegalArgumentException("accountId must be a positive integer");
@@ -103,6 +109,10 @@ public class AdminActionTools {
         @ToolParam(description = "Optional reversal memo (max 500 chars).", required = false) String reason
     ) {
         sharedReadTools.beginToolCall("reverseTransaction");
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("transactionId", transactionId);
+        args.put("reason", reason);
+        sharedReadTools.recordInvocation("reverseTransaction", args);
         try {
             if (transactionId <= 0) {
                 throw new IllegalArgumentException("transactionId must be a positive integer");

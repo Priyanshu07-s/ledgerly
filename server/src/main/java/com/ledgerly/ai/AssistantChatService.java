@@ -45,6 +45,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * Orchestrates SSE-streaming read-only Ask-the-Ledger conversations over Spring AI
@@ -95,6 +96,7 @@ public class AssistantChatService {
     private final String configuredBaseUrl;
     private final String configuredApiKey;
     private final String configuredModel;
+    private volatile Consumer<LedgerAssistantTools.ToolInvocation> evalToolListener;
 
     public AssistantChatService(
         ChatModel chatModel,
@@ -131,6 +133,10 @@ public class AssistantChatService {
             return configuredModel.trim();
         }
         return isMockChatModel() ? "mock" : "unconfigured";
+    }
+
+    void setEvalToolListener(Consumer<LedgerAssistantTools.ToolInvocation> evalToolListener) {
+        this.evalToolListener = evalToolListener;
     }
 
     public Flux<ServerSentEvent<String>> streamChat(
@@ -172,7 +178,8 @@ public class AssistantChatService {
             riskQueryService,
             properties,
             metricsService,
-            toolCallCount
+            toolCallCount,
+            evalToolListener
         );
         boolean isAdmin = caller.role() == UserRole.ADMIN;
         Object[] requestTools = isAdmin

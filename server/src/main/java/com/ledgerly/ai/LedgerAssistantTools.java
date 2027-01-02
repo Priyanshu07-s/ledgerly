@@ -21,10 +21,12 @@ import org.springframework.security.access.AccessDeniedException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * Per-request read-only tools exposed to the Spring AI ChatClient (PRD A3, A5).
@@ -43,6 +45,7 @@ public class LedgerAssistantTools {
     protected final AssistantProperties properties;
     protected final AssistantMetricsService metricsService;
     private final AtomicInteger toolCallCounter;
+    private final Consumer<ToolInvocation> invocationObserver;
 
     public LedgerAssistantTools(
         AuthenticatedClient caller,
@@ -52,6 +55,18 @@ public class LedgerAssistantTools {
         AssistantMetricsService metricsService,
         AtomicInteger toolCallCounter
     ) {
+        this(caller, ledgerReadService, riskQueryService, properties, metricsService, toolCallCounter, null);
+    }
+
+    public LedgerAssistantTools(
+        AuthenticatedClient caller,
+        LedgerReadService ledgerReadService,
+        RiskQueryService riskQueryService,
+        AssistantProperties properties,
+        AssistantMetricsService metricsService,
+        AtomicInteger toolCallCounter,
+        Consumer<ToolInvocation> invocationObserver
+    ) {
         this.caller = caller;
         this.canReadAll = caller.role() == UserRole.ADMIN || caller.role() == UserRole.ANALYST;
         this.ledgerReadService = ledgerReadService;
@@ -59,6 +74,7 @@ public class LedgerAssistantTools {
         this.properties = properties;
         this.metricsService = metricsService;
         this.toolCallCounter = toolCallCounter;
+        this.invocationObserver = invocationObserver;
     }
 
     @Tool(
@@ -69,6 +85,7 @@ public class LedgerAssistantTools {
         @ToolParam(description = "Positive numeric account ID to inspect.") long accountId
     ) {
         beginToolCall("getBalance");
+        recordInvocation("getBalance", Map.of("accountId", accountId));
         try {
             if (accountId <= 0) {
                 throw new IllegalArgumentException("accountId must be a positive integer");
@@ -102,6 +119,14 @@ public class LedgerAssistantTools {
         @ToolParam(description = "Optional maximum results to return (1..20).", required = false) Integer limit
     ) {
         beginToolCall("searchTransactions");
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("accountId", accountId);
+        args.put("status", status);
+        args.put("from", from);
+        args.put("to", to);
+        args.put("memoContains", memoContains);
+        args.put("limit", limit);
+        recordInvocation("searchTransactions", args);
         try {
             TransactionStatus parsedStatus = parseTransactionStatus(status);
             Instant parsedFrom = parseInstant(from, "from");
@@ -131,6 +156,7 @@ public class LedgerAssistantTools {
         @ToolParam(description = "Positive numeric transaction ID to inspect.") long transactionId
     ) {
         beginToolCall("getRiskAssessment");
+        recordInvocation("getRiskAssessment", Map.of("transactionId", transactionId));
         try {
             if (transactionId <= 0) {
                 throw new IllegalArgumentException("transactionId must be a positive integer");
@@ -160,6 +186,10 @@ public class LedgerAssistantTools {
         @ToolParam(description = "Optional maximum results to return (1..20).", required = false) Integer limit
     ) {
         beginToolCall("listFlagged");
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("status", status);
+        args.put("limit", limit);
+        recordInvocation("listFlagged", args);
         try {
             ReviewStatus parsedStatus = parseReviewStatus(status);
             List<FlaggedQueueItem> items = riskQueryService.listFlaggedScoped(
@@ -192,6 +222,15 @@ public class LedgerAssistantTools {
                 "Tool call limit of " + properties.getMaxToolCallsPerRequest() + " per request exceeded"
             );
         }
+    }
+
+    protected void recordInvocation(String toolName, Map<String, Object> arguments) {
+        if (invocationObserver != null) {
+            invocationObserver.accept(new ToolInvocation(toolName, arguments));
+        }
+    }
+
+    public record ToolInvocation(String toolName, Map<String, Object> arguments) {
     }
 
     protected AccessDeniedException translateAccessDenied(
