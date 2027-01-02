@@ -10,6 +10,7 @@ spring:
       chat:
         model: ${LEDGERLY_LLM_MODEL:}
         temperature: 0.1
+        replay-reasoning-content: ${LEDGERLY_LLM_REPLAY_REASONING_CONTENT:false}
     session:
       allow-system-messages: false
       time-to-live: 7d
